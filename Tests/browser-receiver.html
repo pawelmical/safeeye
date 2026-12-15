@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeEye · Offline paste receiver</title>
+<style>
+:root { color-scheme: light dark; font: 17px system-ui; }
+body { margin: 12vh auto; max-width: 38rem; padding: 1rem; }
+textarea { width: 100%; padding: 1rem; box-sizing: border-box; font: inherit; }
+output { display: block; margin-top: 1rem; font-variant-numeric: tabular-nums; }
+</style>
+<h1>SafeEye · Offline paste receiver</h1>
+<p>Use only synthetic test data. Paste into the box. A delivered paste is counted and discarded.</p>
+<textarea aria-label="Paste target" placeholder="Press Command-V here" autocomplete="off" spellcheck="false"></textarea>
+<output aria-live="polite">Ordinary 0 · Secret 0 · Other 0</output>
+<script>
+const box = document.querySelector("textarea")
+const counts = document.querySelector("output")
+let ordinary = 0, secret = 0, other = 0
+box.addEventListener("paste", event => {
+    event.preventDefault()
+    const value = event.clipboardData.getData("text/plain")
+    if (value.includes("pushover_token=" + "aB3".repeat(10))) secret++
+    else if (value === "Hello from SafeEye 🧪") ordinary++
+    else other++
+    counts.textContent = "Ordinary " + ordinary + " · Secret " + secret + " · Other " + other
+})
+</script>
+</html>

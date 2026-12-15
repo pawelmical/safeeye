@@ -1,0 +1,185 @@
+import SwiftUI
+import ServiceManagement
+import UniformTypeIdentifiers
+
+@MainActor
+final class MenuDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        PasteGuard.shared.install()
+    }
+}
+
+struct SafeEyeMenu: App {
+    @NSApplicationDelegateAdaptor(MenuDelegate.self) private var delegate
+    @ObservedObject private var guardTap = PasteGuard.shared
+
+    var body: some Scene {
+        MenuBarExtra("SafeEye", systemImage: guardTap.active ? "eye.fill" :
+                        guardTap.enabled ? "exclamationmark.shield" : "eye.slash") {
+            ControlMenu(service: guardTap)
+        }.menuBarExtraStyle(.window)
+    }
+}
+
+struct ControlMenu: View {
+    @ObservedObject var service: PasteGuard
+    @State private var login = SMAppService.mainApp.status
+    @State private var loginError = false
+
+    private var state: String {
+        if !service.enabled { return "Protection paused" }
+        return service.active ? "Protection active" : "Protection unavailable"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("SafeEye", systemImage: "eye").font(.headline)
+                Spacer()
+                Toggle(state, isOn: Binding(get: { service.enabled }, set: service.setEnabled))
+                    .toggleStyle(.switch)
+            }
+            Text("Paste Guard · \(service.message)").foregroundStyle(.secondary)
+            if !service.active && service.enabled {
+                HStack {
+                    Button("Request or retry access") { service.requestAccess(); service.install() }
+                    Button("Accessibility settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    }
+                }
+            }
+            Divider()
+            LabeledContent("Scanned today", value: String(service.scanned))
+            LabeledContent("Secrets blocked", value: String(service.blocked))
+            LabeledContent("Last protected event", value: service.last)
+            Divider()
+            Toggle("On-device AI · " + (Intelligence.available ? "available" : "unavailable"), isOn: $service.ai)
+            Button("Protected Secrets…") { Preferences.shared.show(secrets: true) }
+            Button("Settings…") { Preferences.shared.show(secrets: false) }
+            Toggle("Launch at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
+            if login == .requiresApproval {
+                Button("Approve in Login Items") { SMAppService.openSystemSettingsLoginItems() }
+            }
+            if loginError { Text("Could not change Login Items").foregroundStyle(.red) }
+            Divider()
+            HStack {
+                Button("Report a problem") { Preferences.shared.report() }
+                Button("View on GitHub") {}.disabled(true).help("No published repository configured")
+                Spacer()
+                Button("Quit SafeEye") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            }.controlSize(.small)
+        }
+        .padding(16).frame(width: 384)
+        .onAppear { login = SMAppService.mainApp.status }
+    }
+
+    private func setLogin(_ enabled: Bool) {
+        loginError = false
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch { loginError = true }
+        login = SMAppService.mainApp.status
+    }
+}
+
+@MainActor
+final class Preferences: NSObject, NSWindowDelegate {
+    static let shared = Preferences()
+    private var window: NSWindow?
+
+    func show(secrets: Bool) {
+        window?.close()
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 420),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel.isRestorable = false
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        panel.title = secrets ? "Protected Secrets" : "SafeEye Settings"
+        panel.contentView = NSHostingView(rootView: SettingsView(service: .shared, secrets: secrets))
+        window = panel
+        panel.center()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window?.contentView = nil
+        window = nil
+    }
+
+    func report() {
+        let alert = NSAlert()
+        alert.messageText = "Report a problem"
+        alert.informativeText = "No reporting channel is configured. Copy a blank report for the maintainer. Never include pasted data or credentials."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Copy template")
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("SafeEye · macOS version\nTarget app\nSynthetic steps\nExpected result\nActual result", forType: .string)
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var service: PasteGuard
+    let secrets: Bool
+    @State private var value = ""
+    @State private var note = ""
+    private let known = ["com.openai.chat": "ChatGPT", "com.openai.codex": "Codex",
+                         "com.anthropic.claudefordesktop": "Claude", "com.apple.Terminal": "Terminal",
+                         "com.googlecode.iterm2": "iTerm2", "com.apple.Safari": "Safari",
+                         "com.google.Chrome": "Google Chrome"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if secrets {
+                Text("Exact matches only · 4–512 UTF-8 bytes · up to 32 entries")
+                Text("Only keyed fingerprints and lengths are saved in Keychain. Encoded or modified copies can escape detection.")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    SecureField("Enter a secret", text: $value)
+                    Button("Register") { change(nil) }.disabled(value.isEmpty || service.vault == nil)
+                }
+                List {
+                    ForEach(Array((service.vault?.entries ?? []).enumerated()), id: \.element) { index, item in
+                        HStack {
+                            Text("Secret \(index + 1) · \(item.count) bytes")
+                            Spacer()
+                            Button("Remove", role: .destructive) { change(index) }
+                        }
+                    }
+                }
+                if service.vault == nil { Text("Keychain unavailable") }
+            } else {
+                Text("Check Command-V in selected apps").font(.headline)
+                Text("Experimental. Other paste methods and typing bypass the guard. If focus cannot be verified, the paste is cancelled.")
+                List {
+                    ForEach(Set(known.keys).union(service.apps).sorted(), id: \.self) { id in
+                        Toggle(known[id] ?? id, isOn: Binding(get: { service.apps.contains(id) }, set: { enabled in
+                            service.select(enabled ? service.apps + [id] : service.apps.filter { $0 != id })
+                        }))
+                    }
+                }
+                Button("Add application…") {
+                    let chooser = NSOpenPanel()
+                    chooser.allowedContentTypes = [.application]
+                    chooser.allowsMultipleSelection = false
+                    if chooser.runModal() == .OK, let url = chooser.url, let id = Bundle(url: url)?.bundleIdentifier,
+                       id != Bundle.main.bundleIdentifier { service.select(service.apps + [id]) }
+                }
+            }
+            Text(note).foregroundStyle(.secondary)
+        }.padding(20).frame(width: 440, height: 420)
+    }
+
+    private func change(_ index: Int?) {
+        guard var vault = service.vault else { return }
+        defer { value = "" }
+        do {
+            if let index { vault.remove(index) } else { try vault.add(value) }
+            try service.update(vault)
+            note = "Saved in Keychain"
+        } catch { note = "Could not save. Check length, capacity and Keychain access." }
+    }
+}

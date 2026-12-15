@@ -1,0 +1,2 @@
+// The local team identifier is generated under the ignored build directory.
+#include? ".build/LocalTeam.xcconfig"

@@ -1,0 +1,26 @@
+# Privacy
+
+SafeEye is local. It has no accounts, server, telemetry, external AI API or
+clipboard history. It reads text for intercepted Command-V operations in
+selected apps. A session event tap sees key-down and mouse-down events across
+the session. SafeEye uses these to recognize the shortcut and invalidate
+pending work. It does not record keystrokes or mouse activity.
+
+Scans use transient strings in memory. A credential is never intentionally
+written to disk or logs. Swift strings do not guarantee secure erasure.
+SafeEye cannot control OS paging, crash capture, target app behavior, other
+clipboard utilities or Universal Clipboard. The original clipboard persists
+after blocking. Copy redacted text overwrites it with a single placeholder.
+
+Settings include selected bundle IDs, pause state, AI preference and a flag
+indicating registered secrets. The device-local Keychain item contains a
+random 256-bit key, HMAC-SHA256 digests and UTF-8 byte lengths. The original
+values cannot be displayed from the registry. Remove entries in Protected
+Secrets before uninstalling. Removing the app alone may leave the Keychain item.
+
+In-memory session counters and the latest detection category contain no
+clipboard excerpts. With AI enabled, only a fixed topic label selected by
+the scanner goes to Apple's on-device SystemLanguageModel. There are no tools
+or cloud fallbacks. The manual report template contains no diagnostics.
+The optional receiver test overwrites the clipboard with synthetic samples
+and reports delivery outcomes to the parent through a pipe.
