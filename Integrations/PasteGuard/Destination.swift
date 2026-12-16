@@ -74,14 +74,21 @@ final class DestinationWatch {
     }
 
     func changed() {
+        refresh { [weak self] generation in
+            guard let self, let app = self.app, self.observer != nil else { return nil }
+            return DestinationSnapshot.sample(app,epoch:generation)
+        }
+    }
+
+    func refresh(_ sample: @escaping @MainActor (UInt64) -> DestinationSnapshot?) {
         epoch &+= 1
         snapshot = nil
         sampled(false)
         invalidate()
         let generation = epoch
         Task { @MainActor in
-            guard let app, generation == epoch, observer != nil else { return }
-            let fresh = DestinationSnapshot.sample(app,epoch:generation)
+            guard generation == epoch else { return }
+            let fresh = sample(generation)
             if generation == epoch {
                 snapshot = fresh
                 sampled(fresh != nil)
