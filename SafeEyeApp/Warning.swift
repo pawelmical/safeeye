@@ -47,3 +47,47 @@ final class Warning {
         window.orderFrontRegardless()
     }
 }
+
+/// Only fixed instructions are displayed. Never activate or take keyboard focus.
+@MainActor
+final class PasteNotice {
+    private var window: NSPanel?
+    private var expiry: Task<Void,Never>?
+
+    func hide() {
+        expiry?.cancel()
+        expiry = nil
+        window?.orderOut(nil)
+        window = nil
+    }
+
+    func show(_ hint: String) {
+        hide()
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main else { return }
+        let area = screen.visibleFrame
+        let frame = NSRect(x:area.midX - 185,y:area.maxY - 94,width:370,height:80)
+        let panel = NSPanel(contentRect:frame,styleMask:[.borderless,.nonactivatingPanel],
+                            backing:.buffered,defer:false)
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.isRestorable = false
+        panel.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
+        // Keep this borderless panel independent of SwiftUI window size negotiation.
+        let title = NSTextField(labelWithString:"SafeEye · Paste cancelled")
+        title.font = .boldSystemFont(ofSize:NSFont.systemFontSize)
+        title.frame = NSRect(x:14,y:48,width:342,height:20)
+        let message = NSTextField(wrappingLabelWithString:hint)
+        message.textColor = .secondaryLabelColor
+        message.frame = NSRect(x:14,y:6,width:342,height:40)
+        panel.contentView?.addSubview(title)
+        panel.contentView?.addSubview(message)
+        window = panel
+        panel.orderFrontRegardless()
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for:.seconds(4))
+            if !Task.isCancelled { self?.hide() }
+        }
+    }
+}

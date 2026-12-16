@@ -60,6 +60,7 @@ final class DestinationWatch {
     private(set) var app: NSRunningApplication?
     private(set) var snapshot: DestinationSnapshot?
     private(set) var epoch: UInt64 = 0
+    var sampled: (Bool) -> Void = { _ in }
     var invalidate: () -> Void = {}
 
     func reset() {
@@ -75,12 +76,16 @@ final class DestinationWatch {
     func changed() {
         epoch &+= 1
         snapshot = nil
+        sampled(false)
         invalidate()
         let generation = epoch
         Task { @MainActor in
             guard let app, generation == epoch, observer != nil else { return }
             let fresh = DestinationSnapshot.sample(app,epoch:generation)
-            if generation == epoch { snapshot = fresh }
+            if generation == epoch {
+                snapshot = fresh
+                sampled(fresh != nil)
+            }
         }
     }
 

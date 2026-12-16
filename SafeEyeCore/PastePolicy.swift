@@ -60,3 +60,26 @@ struct PasteOutcome {
         return released ? nil : heldSecret
     }
 }
+
+enum GuardStatus: String {
+    case paused = "Protection paused"
+    case unavailable = "Protection unavailable"
+    case outside = "Outside selected apps"
+    case unverified = "Unable to verify field"
+    case ready = "Ready to check ⌘V"
+
+    static func resolve(enabled: Bool, live: Bool, selected: Bool, verified: Bool) -> Self {
+        guard enabled else { return .paused }
+        guard live else { return .unavailable }
+        guard selected else { return .outside }
+        return verified ? .ready : .unverified
+    }
+}
+
+enum FocusRecovery {
+    static func delay(at attempt: Int, sameProcess: Bool, pending: Bool) -> Duration? {
+        let backoff = [150,450,1200]
+        guard sameProcess, !pending, backoff.indices.contains(attempt) else { return nil }
+        return .milliseconds(backoff[attempt])
+    }
+}

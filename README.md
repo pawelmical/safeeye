@@ -2,15 +2,33 @@
 
 **Keep your secrets yours.**
 
-An experimental, free macOS menu bar utility that checks text before selected
-Command-V pastes. SafeEye is an additional precaution. It cannot provide
-complete data loss prevention.
+SafeEye pauses ⌘V in selected Mac apps to check for passwords, API keys
+and other credentials. If something looks sensitive, you decide whether
+to paste it. Checks run on your Mac, even offline.
+
+**Experimental personal build** · Apple Silicon · macOS 26+ · Swift 6 · MIT
+
+Free and open source. No account, telemetry or cloud fallback.
+[Build from source](#build-from-source) · [Test it locally](#verification) ·
+[Security limits](SECURITY.md)
 
 ## Why SafeEye?
 
-An accidental paste of a Pushover API token into an AI chat required revocation.
-SafeEye gives you a chance to stop a similar mistake before the shortcut
-reaches the destination.
+I built SafeEye after accidentally pasting a Pushover API token into an AI
+chat and having to revoke it. I wanted a chance to catch that mistake
+while the text was still on my clipboard.
+
+## What has been tested?
+
+| Destination | Evidence |
+| --- | --- |
+| ChatGPT and Claude desktop | The developer observed blocked pastes in both apps on one Mac. Other versions and fields may behave differently. |
+| SafeEyeReceiver | A local test app confirmed ordinary delivery and cancellation of a synthetic credential in separate tests. |
+| Codex, terminals and browsers | Compatibility remains unverified. |
+
+SafeEye covers selected ⌘V shortcuts. It cannot stop an agent reading a
+file, inspect a message as you type or guarantee that a secret stays on
+your Mac. See the [test record](docs/Results.md) for failed attempts and limitations.
 
 ## Features
 
@@ -47,8 +65,17 @@ Apple Intelligence is optional. No third-party dependencies.
 ## Installation
 
 Local build only. There is no published installer. Run one copy at a time.
-An eye indicates a running tap, a crossed eye means paused and a warning
-shield indicates unavailable protection. Verify actual delivery for each app.
+Click the intended input field before pasting. A filled eye indicates a
+recognized field in a selected app. An outline eye means the app is outside
+the selection. A crossed eye means paused. A warning shield means the field
+or the service is unavailable. Open the menu to see the last action.
+“Paste requested” does not confirm delivery. Test each app with dummy data.
+
+For tokens without a recognizable prefix, use **Protected Secrets → Register**
+locally on your Mac. Never paste a real token into a chat for testing.
+Only exact, unmodified values can match a registered fingerprint. Select
+additional trusted applications in **Settings**. Selecting a browser applies
+to every site in that browser. Launch at login is optional.
 
 ## Build from source
 
@@ -65,10 +92,11 @@ and writes only the team ID to the ignored .build/LocalTeam.xcconfig.
 With multiple identities, select the desired team in Xcode. Keep the same
 Apple Development identity for both configurations.
 
-Open SafeEye.xcodeproj, choose SafeEye and My Mac, then press Command-R.
+Alternatively, open SafeEye.xcodeproj, choose SafeEye and My Mac, then press Command-R.
 Xcode's default Derived Data path can differ from the script's output.
 
-Open Settings from the menu to choose applications. Settings resolves local names and installation paths. A bundle ID selects
+Open Settings from the menu to choose applications. SafeEye resolves local
+names and installation paths. A bundle ID selects
 all installations sharing that ID. Verify the path on your Mac.
 Safari, Chrome, Terminal and iTerm2 are opt-in. The list expresses intended
 scope. It does not certify compatibility.
@@ -96,7 +124,6 @@ timing, limitations and the independent Debug driver.
 
 ## Privacy
 
-
 No accounts, network client, telemetry, prompt logs or clipboard history.
 See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 
@@ -115,8 +142,8 @@ Agent hooks and browser extensions are outside this build.
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md). Use synthetic reproductions only. Report a
-problem offers a blank template. GitHub navigation is disabled until a
+Read [AGENTS.md](AGENTS.md). Use synthetic reproductions only. **Report a
+problem** offers a blank template. GitHub navigation is disabled until a
 repository URL exists. Never submit private prompts or credentials.
 
 ## License

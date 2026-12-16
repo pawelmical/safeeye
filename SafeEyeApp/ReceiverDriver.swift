@@ -7,6 +7,8 @@ import ApplicationServices
 @MainActor
 enum ReceiverDriver {
     static func run() {
+        let hold = CommandLine.arguments.contains("--check-hold")
+        let initial = hold ? "Ready for hold" : "Ready for shortcut 1 of 100"
         let path = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("SafeEyeReceiver.app")
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess(),
               let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "pl.safeeye.receiver",
@@ -22,14 +24,14 @@ enum ReceiverDriver {
               let elements = attribute(before.window,kAXChildrenAttribute) as? [AXUIElement],
               let label = elements.first(where: {
                   attribute($0,kAXRoleAttribute) as? String == kAXStaticTextRole &&
-                  (attribute($0,kAXValueAttribute) as? String)?.hasPrefix("Ordinary 0 · Secret 0 · Other 0 · Duplicates 0\nReady for shortcut 1 of 100") == true
+                  (attribute($0,kAXValueAttribute) as? String)?.hasPrefix("Ordinary 0 · Secret 0 · Other 0 · Duplicates 0\n" + initial) == true
               }) else { return result("Receiver not armed") }
         var sent = DispatchTime.now().uptimeNanoseconds
         var latency = [Double]()
         for index in 0...100 {
             let deadline = ContinuousClock.now + .seconds(3)
             let prefix = "Ordinary \(index) · Secret 0 · Other 0 · Duplicates 0\n"
-            let expected = prefix + (index == 100 ? "100 confirmed" : "Ready for shortcut \(index+1) of 100")
+            let expected = prefix + (hold ? initial : index == 100 ? "100 confirmed" : "Ready for shortcut \(index+1) of 100")
             var generation: Int?
             while true {
                 guard before.current, let value = attribute(label,kAXValueAttribute) as? String else {
@@ -51,18 +53,31 @@ enum ReceiverDriver {
             RunLoop.main.run(until: Date(timeIntervalSinceNow:0.1))
             guard let down = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:true),
                   let up = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:false),
-                  before.matches(0), before.current, generation == NSPasteboard.general.changeCount else { return result("Focus or clipboard changed after \(index) requests") }
+                  before.matches(0), before.current, let generation, generation == NSPasteboard.general.changeCount else { return result("Focus or clipboard changed after \(index) requests") }
             sent = DispatchTime.now().uptimeNanoseconds
             for event in [down,up] {
                 event.flags = .maskCommand
                 event.postToPid(before.pid)
+            }
+            if hold {
+                let until = ContinuousClock.now + .seconds(22)
+                while ContinuousClock.now < until {
+                    // No further events. Observe the original receiver even after focus loss.
+                    guard !app.isTerminated, let value = attribute(label,kAXValueAttribute) as? String,
+                          value == expected + " · generation " + String(generation),
+                          generation == NSPasteboard.general.changeCount else {
+                        return result("Hold interrupted or control changed")
+                    }
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow:0.1))
+                }
+                return result("No change for 22s · check guard hold and timeout separately")
             }
         }
     }
 
     private static func result(_ message: String) {
         FileHandle.standardOutput.write(Data((message + "\n").utf8))
-        if !message.hasPrefix("100 confirmed") { exit(1) }
+        if !message.hasPrefix("100 confirmed") && !message.hasPrefix("No change for 22s") { exit(1) }
     }
 }
 #endif

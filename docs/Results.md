@@ -1,7 +1,39 @@
 # Stage A · 15–16 December 2026
 
 **NO-GO for declaring Stage A verified.** A process-directed test passed.
-The session tap and third-party compatibility need separate evidence.
+The operator subsequently reported blocked pastes in both Claude and
+ChatGPT on this Mac. This is manual feedback. The app versions, exact
+fixture, control deliveries and response to each action were not recorded.
+It does not establish support across clients or versions.
+
+## Personal-use follow-up on 32b2525
+
+The menu now distinguishes paused, unavailable, outside selection, unknown
+field and ready. Five status checks and bounded AX startup recovery checks
+passed. A fresh launch previously stalled at an unverified destination.
+Debug diagnostics later recorded recovery to a ready field after initial
+failure. The observer still invalidates work immediately on a focus change.
+
+The first transient notice crashed Debug in NSHostingView layout after
+rejecting an unverified destination. The next synthetic secret reached
+the receiver without consent. After switching that notice to fixed AppKit
+labels, three unverified ordinary attempts were dropped and the process
+remained alive. A background secret attempt was also dropped. The same
+guard PID subsequently handled 100 directed ordinary requests with 200
+callbacks and 100 confirmed edits, zero secret, duplicate or other edits.
+Driver median was 36.94 ms and p95 was 48.71 ms. These are Debug timings.
+
+The separate hold test did not establish decision timeout. Three attempts
+showed a hold followed by other input and an interrupted observation. One
+additional run never armed. The last receiver reported zero secrets,
+four unexpected changes and zero duplicates. No further focus automation
+was attempted. Physical Command-V in the independent receiver still needs
+a recorded end-to-end sequence.
+
+Signed Debug and Release compiled. The normal Release process was launched
+without test arguments. The full regression script passed. The final 10 KiB
+scan median/p95 was 1.363/2.357 ms without registration and 10.779/10.977 ms
+with one registration. No inference or matching rules changed.
 
 ## A0 and provenance
 
@@ -109,8 +141,8 @@ were not measured. Registered-secret performance remains outside this scope.
 | App | Result |
 | --- | --- |
 | SafeEyeReceiver | Directed Debug shortcuts tested in window A, both controls |
-| ChatGPT | Installed ID verified, delivery NOT TESTED |
-| Claude | Installed, delivery NOT TESTED |
+| ChatGPT | Installed ID verified. Operator observed blocking. Full delivery sequence pending. |
+| Claude | Installed. Operator observed blocking. Full delivery sequence pending. |
 | Codex | No separate Codex.app found under /Applications, NOT TESTED |
 | Terminal | Installed, NOT TESTED |
 | iTerm2 | No iTerm.app found under /Applications, NOT TESTED |

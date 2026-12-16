@@ -20,6 +20,37 @@ final class PasteGuard: ObservableObject {
     private var port: CFMachPort?
     private var policy = PastePolicy()
     private let warning = Warning()
+    private let notice = PasteNotice()
+    @Published private(set) var selectedApp: String?
+    @Published private(set) var verified = false
+    @Published private(set) var lastAction = "No paste checked yet"
+
+    var status: GuardStatus {
+        .resolve(enabled:enabled,live:active,selected:selectedApp != nil,verified:verified)
+    }
+
+    private func feedback(_ text: String) {
+        lastAction = text
+        report(text)
+        let hint: String
+        switch text {
+        case "Unable to verify destination":
+            hint = "Click the text field and retry ⌘V. Some apps don’t expose an editable field."
+        case "Incomplete scan · paste cancelled":
+            hint = "Copy a smaller selection as plain text and try again."
+        case "Clipboard changed · paste cancelled":
+            hint = "The clipboard changed. Check what you copied before retrying."
+        case "Paste cancelled · timeout":
+            hint = "The check or decision expired. Press ⌘V to start a new check."
+        default: return
+        }
+        let generation = watch.epoch
+        Task { [weak self] in
+            guard let self, self.active, self.policy.pending == nil,
+                  self.watch.epoch == generation, self.lastAction == text else { return }
+            self.notice.show(hint)
+        }
+    }
     private var monitor: Timer?
     private var activation: NSObjectProtocol?
 
@@ -211,6 +242,7 @@ final class PasteGuard: ObservableObject {
 
 
     private let watch = DestinationWatch()
+    private var recovery: Task<Void,Never>?
     private var ports = [NSRunningApplication:CFMachPort]()
     private var endpoint: CFMachPort?
     private var work: Task<Void,Never>?
@@ -223,21 +255,42 @@ final class PasteGuard: ObservableObject {
     }
 
     private func detach() {
+        recovery?.cancel()
+        recovery = nil
+        notice.hide()
+        selectedApp = nil
+        verified = false
         cancel()
         watch.reset()
         endpoint = nil
     }
 
-    private func attach() {
+    private func attach(attempt: Int = 0) {
         detach()
         report("Tap ready · destination checked per paste")
         guard active, let app = NSWorkspace.shared.frontmostApplication,
               apps.contains(app.bundleIdentifier ?? "") else { return }
+        selectedApp = app.localizedName ?? app.bundleIdentifier
+        watch.sampled = { [weak self] valid in
+            guard let self else { return }
+            self.verified = valid && self.ready
+            if self.metrics { self.diagnostic(self.verified ? "Field ready" : "Field unverified") }
+        }
         if metrics { report("Selected application active") }
         watch.invalidate = { [weak self] in self?.abort("Paste cancelled · focus changed") }
         register(app)
         endpoint = ports[app]
         guard ready, watch.attach(app) else {
+            let epoch = watch.epoch
+            if let delay = FocusRecovery.delay(at:attempt, sameProcess:app == NSWorkspace.shared.frontmostApplication,
+                                                pending:policy.pending != nil) {
+                recovery = Task { [weak self] in
+                    do { try await Task.sleep(for:delay) } catch { return }
+                    guard let self, self.active, self.watch.epoch == epoch, self.policy.pending == nil,
+                          !app.isTerminated, NSWorkspace.shared.frontmostApplication == app else { return }
+                    self.attach(attempt:attempt+1)
+                }
+            }
             report("Unable to verify destination")
             return
         }
@@ -270,7 +323,7 @@ final class PasteGuard: ObservableObject {
     private func abort(_ reason: String) {
         guard policy.pending != nil else { return }
         cancel()
-        report(reason)
+        feedback(reason)
     }
 
     private func expire(_ id: UInt64) {
@@ -300,14 +353,14 @@ final class PasteGuard: ObservableObject {
         defer { measure("callback",start) }
         let pid = event.getIntegerValueField(.eventTargetUnixProcessID)
         guard let app = NSWorkspace.shared.frontmostApplication else {
-            abort("Paste cancelled"); report("Unable to verify destination"); return true
+            abort("Paste cancelled"); feedback("Unable to verify destination"); return true
         }
         let matches = (pid <= 0 || pid == Int64(app.processIdentifier)) && (!direct || (destination == app.processIdentifier && app == watch.app))
         if metrics { diagnostic(direct ? "Process shortcut" : "Session shortcut") }
         switch PastePolicy.route(id:app.bundleIdentifier,selected:apps,matches:matches) {
         case .pass: return false
         case .drop:
-            abort("Paste cancelled"); report("Unable to verify destination")
+            abort("Paste cancelled"); feedback("Unable to verify destination")
             if destination == app.processIdentifier && watch.app != app { Task { attach() } }
             return true
         case .inspect: break
@@ -323,8 +376,11 @@ final class PasteGuard: ObservableObject {
             return false
         }
         guard ready, let before = watch.snapshot, before.app == app, before.current else {
-            report("Unable to verify destination")
-            Task { if watch.app == app { watch.changed() } else { attach() } }
+            Task {
+                guard NSWorkspace.shared.frontmostApplication == app else { return }
+                if watch.app == app { watch.changed() } else { attach() }
+                feedback("Unable to verify destination")
+            }
             return true
         }
         guard let id = policy.begin(repeated:event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
@@ -343,6 +399,7 @@ final class PasteGuard: ObservableObject {
 
     private func inspect(_ target: DestinationSnapshot, _ version: Int, _ id: UInt64, _ start: UInt64) async {
         guard policy.pending == id else { return }
+        notice.hide()
         guard policy.advance(id,.inspecting,epoch:watch.epoch), verify(target), let vault else {
             abort("Unable to verify destination"); return
         }
@@ -398,7 +455,7 @@ final class PasteGuard: ObservableObject {
             expiry?.cancel()
             account(released:false)
             let generation = board.clearContents()
-            report(board.changeCount == generation && board.setString("[REDACTED]",forType:.string)
+            feedback(board.changeCount == generation && board.setString("[REDACTED]",forType:.string)
                    ? "Redacted copy ready" : "Copy failed")
             return
         }
@@ -418,7 +475,7 @@ final class PasteGuard: ObservableObject {
         down.postToPid(target.pid)
         up.postToPid(target.pid)
         measure("request",start)
-        report("Paste requested")
+        feedback("Paste requested")
     }
 
     private func diagnostic(_ status: String) {

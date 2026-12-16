@@ -77,6 +77,24 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         windows[0].makeFirstResponder(fields[0])
         NSApp.activate(ignoringOtherApps: true)
         report("Ready")
+        #if DEBUG
+        let hold = CommandLine.arguments.contains("--arm-hold")
+        if hold || CommandLine.arguments.contains("--arm-series") {
+            Task { @MainActor in
+                let deadline = ContinuousClock.now + .seconds(3)
+                while !NSApp.isActive || !windows[0].isKeyWindow {
+                    guard ContinuousClock.now < deadline else { fail("Activation timeout"); return }
+                    try? await Task.sleep(for:.milliseconds(25))
+                }
+                if hold {
+                    guard fields[0].currentEditor() === windows[0].firstResponder,
+                          write(marker), let version = Fixture.version(.general,expected:marker)
+                    else { fail("Fixture unavailable"); return }
+                    report("Ready for hold · generation \(version)")
+                } else { series() }
+            }
+        }
+        #endif
     }
 
     private func report(_ state: String) {

@@ -13,9 +13,17 @@ struct SafeEyeMenu: App {
     @NSApplicationDelegateAdaptor(MenuDelegate.self) private var delegate
     @ObservedObject private var guardTap = PasteGuard.shared
 
+    private var symbol: String {
+        switch guardTap.status {
+        case .paused: "eye.slash"
+        case .unavailable, .unverified: "exclamationmark.shield"
+        case .outside: "eye"
+        case .ready: "eye.fill"
+        }
+    }
+
     var body: some Scene {
-        MenuBarExtra("SafeEye", systemImage: guardTap.active ? "eye.fill" :
-                        guardTap.enabled ? "exclamationmark.shield" : "eye.slash") {
+        MenuBarExtra("SafeEye", systemImage:symbol) {
             ControlMenu(service: guardTap)
         }.menuBarExtraStyle(.window)
     }
@@ -26,10 +34,7 @@ struct ControlMenu: View {
     @State private var login = SMAppService.mainApp.status
     @State private var loginError = false
 
-    private var state: String {
-        if !service.enabled { return "Protection paused" }
-        return service.active ? "Protection active" : "Protection unavailable"
-    }
+    private var state: String { service.status.rawValue }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -39,8 +44,17 @@ struct ControlMenu: View {
                 Toggle(state, isOn: Binding(get: { service.enabled }, set: service.setEnabled))
                     .toggleStyle(.switch)
             }
-            Text("Paste Guard · \(service.message)").foregroundStyle(.secondary)
-            Text("Applies to selected apps only. Each paste requires a verified destination.").font(.caption)
+            if let app = service.selectedApp {
+                Text(app).font(.headline)
+            }
+            if service.status == .unverified {
+                Text("Click a text field. If the shield stays visible, SafeEye cannot confirm the destination.").font(.caption)
+            } else if service.status == .outside {
+                Text("Paste Guard is enabled for selected apps only.").font(.caption)
+            } else if !service.active {
+                Text(service.message).foregroundStyle(.secondary)
+            }
+            LabeledContent("Last action",value:service.lastAction).font(.caption)
             if !service.active && service.enabled {
                 HStack {
                     Button("Request or retry access") { service.requestAccess(); service.install() }

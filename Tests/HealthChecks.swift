@@ -5,6 +5,20 @@ struct HealthChecks {
         func invoked() -> Bool { calls += 1; return true }
     }
     static func main() async {
+        for (enabled,live,scope,verified,want) in [
+            (false,false,true,true,GuardStatus.paused),
+            (true,false,true,true,.unavailable),
+            (true,true,false,true,.outside),
+            (true,true,true,false,.unverified),
+            (true,true,true,true,.ready)
+        ] {
+            precondition(GuardStatus.resolve(enabled:enabled,live:live,selected:scope,verified:verified) == want)
+        }
+        print("PASS five live guard states")
+        precondition(FocusRecovery.delay(at:0,sameProcess:true,pending:false) != nil)
+        precondition(FocusRecovery.delay(at:3,sameProcess:true,pending:false) == nil)
+        precondition(FocusRecovery.delay(at:0,sameProcess:false,pending:false) == nil)
+        precondition(FocusRecovery.delay(at:0,sameProcess:true,pending:true) == nil)
         let c = Counter()
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
