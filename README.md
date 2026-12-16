@@ -9,7 +9,7 @@ to paste it. Checks run on your Mac, even offline.
 **Experimental personal build** · Apple Silicon · macOS 26+ · Swift 6 · MIT
 
 Free and open source. No account, telemetry or cloud fallback.
-[Build from source](#build-from-source) · [Test it locally](#verification) ·
+[Quick start](#quick-start) · [Test it locally](#verification) · [Troubleshooting](#troubleshooting) ·
 [Security limits](SECURITY.md)
 
 ## Why SafeEye?
@@ -22,7 +22,7 @@ while the text was still on my clipboard.
 
 | Destination | Evidence |
 | --- | --- |
-| ChatGPT and Claude desktop | The developer observed blocked pastes in both apps on one Mac. Other versions and fields may behave differently. |
+| ChatGPT and Claude desktop | On one Mac, the developer confirmed ordinary text pasted without warnings and separately observed blocked pastes in both apps. Other versions and fields may behave differently. |
 | SafeEyeReceiver | A local test app confirmed ordinary delivery and cancellation of a synthetic credential in separate tests. |
 | Codex, terminals and browsers | Compatibility remains unverified. |
 
@@ -62,74 +62,163 @@ The model cannot approve a paste.
 
 ## Requirements
 
-Apple Silicon, macOS 26 or newer, Swift 6 and Xcode with a macOS 26+ SDK.
-Apple Intelligence is optional. No third-party dependencies.
+- Apple Silicon Mac running macOS 26 or later.
+- Full [Xcode](https://developer.apple.com/xcode/) with Swift 6 and a macOS 26 or newer SDK.
+- An Apple Development signing identity on this Mac for the build instructions below.
 
-## Installation
+Apple Intelligence is optional. SafeEye has no third-party dependencies.
 
-Local build only. There is no published installer. Run one copy at a time.
-Click the intended input field before pasting. A filled eye indicates a
-recognized field in a selected app. An outline eye means the app is outside
-the selection. A crossed eye means paused. A warning shield means the field
-or the service is unavailable. Open the menu to see the last action.
-“Paste requested” does not confirm delivery. Test each app with dummy data.
+## Quick start
 
-For tokens without a recognizable prefix, use **Protected Secrets → Register**
-locally on your Mac. Never paste a real token into a chat for testing.
-Only exact, unmodified values can match a registered fingerprint. Select
-additional trusted applications in **Settings**. Selecting a browser applies
-to every site in that browser. Launch at login is optional.
+SafeEye is available as source code. There is no downloadable installer yet.
+If you already use Xcode and have one valid Apple Development identity,
+[build the app](#build-from-source), then [grant access](#permissions).
+
+### Set up Xcode
+
+1. Install Xcode, open it once and finish installing any required components.
+2. In **Xcode → Settings → Locations → Command Line Tools**, select the installed Xcode.
+3. In **Xcode → Settings → Apple Accounts** (called **Accounts** in some versions),
+   sign in with your Apple Account and select your team. Open **Manage Certificates**.
+   If you need a development certificate, choose **+ → Apple Development**.
+4. In Terminal, run `security find-identity -v -p codesigning`. Look for a valid
+   **Apple Development** entry. If you have several, see [Troubleshooting](#troubleshooting).
 
 ## Build from source
 
-Use a valid Apple Development signing identity for repeatable permission
-tests. On the first build, run the following from the repository root.
+In Terminal, run these commands from the folder where you want to keep the project.
+The signing script writes your local team ID to the ignored file
+`.build/LocalTeam.xcconfig`.
+
+```sh
+git clone https://github.com/pawelmical/safeeye.git
+cd safeeye
+sh scripts/team.sh
+```
+
+If the script succeeds, build the Release app and reveal it in Finder.
+
+```sh
+xcodebuild -project SafeEye.xcodeproj -scheme SafeEye -configuration Release \
+  -derivedDataPath "$PWD/.build" -destination 'platform=macOS,arch=arm64' build
+open -R .build/Build/Products/Release/SafeEye.app
+```
+
+After **BUILD SUCCEEDED**, copy **SafeEye.app** into **Applications** and open
+it from there. Keep one copy running. When updating, quit SafeEye before
+replacing the app and use the same signing identity.
+
+<details>
+<summary>Developer alternative — Debug build</summary>
+
+From the repository root, run the following commands. The script runs
+`team.sh` automatically if the local team file is missing.
 
 ```sh
 sh scripts/build.sh
 open .build/Build/Products/Debug/SafeEye.app
 ```
 
-The script selects the team from a single valid Apple Development identity
-and writes only the team ID to the ignored .build/LocalTeam.xcconfig.
-With multiple identities, select the desired team in Xcode. Keep the same
-Apple Development identity for both configurations.
+You can also open `SafeEye.xcodeproj`, select **SafeEye → My Mac** and press
+**⌘R**. Xcode may put this build in a different Derived Data folder.
+Quit other copies before running it.
 
-Alternatively, open SafeEye.xcodeproj, choose SafeEye and My Mac, then press Command-R.
-Xcode's default Derived Data path can differ from the script's output.
+</details>
 
-Open Settings from the menu to choose applications. SafeEye resolves local
-names and installation paths. A bundle ID selects
-all installations sharing that ID. Verify the path on your Mac.
-Safari, Chrome, Terminal and iTerm2 are opt-in. The list expresses intended
-scope. It does not certify compatibility.
+## First launch
+
+Look for an eye or shield in the macOS menu bar. SafeEye has no Dock icon.
+Open **Settings…** in that menu and check the names and paths of the apps you
+want to protect. Use **Add application…** if an app is missing. A selection
+covers all installations sharing the same bundle ID. Selecting a browser
+covers every site in it. Safari, Chrome, Terminal and iTerm2 are opt-in.
 
 ## Permissions
 
-In System Settings → Privacy & Security → Accessibility, authorize the exact
-build you intend to test. This grants broad control of other apps. Ad hoc
-signatures can require fresh consent after rebuilding. Use **Request or retry
-access** in the menu. If prompted, allow clipboard access only if intended.
-Missing AX focus or unreadable text can cancel a captured paste. The health
-timer checks the tap and access every five seconds without reading the clipboard.
+1. Open the SafeEye menu and choose **Request or retry access** if shown.
+2. Open **System Settings → Privacy & Security → Accessibility**. This permission
+   gives SafeEye broad control of other apps so it can check focus and intercept ⌘V.
+3. Enable **SafeEye**. If it is missing, click **+** and select the copy you
+   opened, for example `/Applications/SafeEye.app`.
+4. Return to the menu and choose **Request or retry access** if still shown.
+   If macOS asks for clipboard access, SafeEye needs it to inspect a paste.
 
-If a paste is cancelled because the field cannot be verified, click the editor
-and wait for the filled eye icon before pressing Command-V again. SafeEye
-rechecks focus for a few seconds while an editor loads. A cancelled paste
-never resumes by itself. A filled eye indicates readiness to check a shortcut,
-not confirmed delivery.
+Click an editable field in a selected app. A **filled eye** means SafeEye
+is ready to check ⌘V. Verify delivery in the field itself.
 
 ## Verification
 
-Run `sh scripts/check-stage-a.sh` in a logged-in macOS session. Build both
-SafeEye and SafeEyeReceiver in Xcode. Add SafeEyeReceiver.app in Settings.
-**The receiver buttons replace your clipboard.** Use only synthetic data.
-Press Reset, focus the first field and press Command-V once after each of
-Ordinary, Secret and Ordinary. Choose Cancel paste on the Pushover warning.
-Require two ordinary deliveries, no secret, other or duplicate deliveries
-and a one-count increase in Secrets blocked. Repeat with the rich text view.
-Check the [verification guide](docs/Verification.md) for negative controls,
+### Quick check
+
+Use an empty, unsent draft in a selected app. Copy each line separately
+as plain text. Never test with a real credential or press Return.
+
+1. Paste `SafeEye test` with ⌘V. It should appear once without a warning.
+2. Copy the synthetic example below and press ⌘V. Choose **Cancel paste**
+   in the warning. Confirm that the draft still contains only the first line.
+3. Copy `SafeEye test` again and press ⌘V once. Confirm exactly one more
+   copy appears. Discard the draft.
+
+```text
+pushover_token=aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3
+```
+
+If the warning mentions formatting, use the local receiver below to test
+without browser clipboard formats. A warning alone does not confirm blocking.
+
+<details>
+<summary>Local receiver and automated checks</summary>
+
+From the signed project directory in a logged-in macOS desktop session, run:
+
+```sh
+sh scripts/check-stage-a.sh
+xcodebuild -project SafeEye.xcodeproj -scheme SafeEyeReceiver -configuration Release \
+  -derivedDataPath "$PWD/.build" -destination 'platform=macOS,arch=arm64' build
+open .build/Build/Products/Release/SafeEyeReceiver.app
+```
+
+In SafeEye, add **SafeEyeReceiver** via **Settings… → Add application…**.
+The app is in `.build/Build/Products/Release` under the repository root.
+Use **⌘⇧G** in the file picker to enter the full path.
+
+**The receiver buttons replace your clipboard.** Press Reset and focus the
+first field. Click Ordinary, Secret and Ordinary in sequence, pressing ⌘V
+after each button. Choose Cancel paste on the Pushover warning. Expect two
+ordinary deliveries, zero secret, other or duplicate deliveries and a one-count
+increase in Secrets blocked. Repeat with the rich text view.
+See the [verification guide](docs/Verification.md) for negative controls,
 timing, limitations and the independent Debug driver.
+
+</details>
+
+## Launch at login
+
+Open the installed copy from Applications and enable **Launch at login**
+in its menu. If **Approve in Login Items** appears, click it and approve
+SafeEye in System Settings. Check for the menu bar icon after your next login.
+
+For unprefixed tokens, use **Protected Secrets… → Register** on your Mac.
+Only exact, unmodified values can match a registered fingerprint.
+
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| `xcodebuild` cannot find Xcode or the SDK | Check [Xcode setup](#set-up-xcode) and run `xcodebuild -showsdks`. |
+| `Select a unique Apple Development team manually in Xcode` | If no identity is available, create one in Xcode. With several identities, open the project, select the SafeEye target and choose your team in **Signing & Capabilities**. Repeat for SafeEyeReceiver if needed. Build with ⌘R. |
+| Outline eye or crossed eye | Select the current app in **Settings…** or turn protection back on. |
+| Shield or cancelled paste | Check the menu for the last action. Verify Accessibility for the running copy, click the editor and wait for the filled eye. Press ⌘V again. Cancelled pastes never resume automatically. |
+| Extra formats prevent inspection | If offered, choose **Copy Plain Text** to replace the clipboard, then press ⌘V again. Otherwise copy a smaller plain text selection. |
+| “Paste requested” but the field is empty | Check the destination and try the local receiver. A replay request does not confirm delivery. |
+
+## Uninstall
+
+1. Turn off **Launch at login**. To remove registered fingerprints, open
+   **Protected Secrets…** and choose **Remove** for each entry before quitting.
+2. Choose **Quit SafeEye** and remove SafeEye from the Accessibility list.
+3. Move the installed app to the Trash. The source checkout and local builds
+   are separate. Preferences and the local Keychain item can remain after removal.
 
 ## Privacy
 
@@ -152,9 +241,10 @@ Agent hooks and browser extensions are outside this build.
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md). Use synthetic reproductions only. **Report a
-problem** offers a blank template. GitHub navigation is disabled until a
-repository URL exists. Never submit private prompts or credentials.
+Read [AGENTS.md](AGENTS.md). Use **Report a problem** to copy a blank
+template and submit ordinary bugs through [GitHub Issues](https://github.com/pawelmical/safeeye/issues).
+Use synthetic examples only. Never publish private prompts or credentials.
+See [SECURITY.md](SECURITY.md) for sensitive reports.
 
 ## License
 
