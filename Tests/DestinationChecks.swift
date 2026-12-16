@@ -45,6 +45,16 @@ struct DestinationChecks {
         precondition(staleCalls == 1 && watch.snapshot?.epoch == next && calls == 3)
         print("PASS focus change cancels old retry and successful sample stops recovery")
 
+        let old = watch.snapshot!
+        // A missing AX field must discard the cached destination even if no
+        // FocusedUIElementChanged notification was received.
+        let confirmed = watch.confirm(old)
+        guard !confirmed, watch.snapshot == nil, watch.epoch != old.epoch else {
+            print("FAIL stale focus is reused after failed verification")
+            exit(1)
+        }
+        print("PASS failed verification clears cached field")
+
         watch.refresh(sample)
         watch.reset()
         await Task.yield()

@@ -78,8 +78,18 @@ final class DestinationWatch {
         app = nil
     }
 
-    func changed() {
-        refresh { [weak self] generation in
+    // A missed AX notification must not leave a stale editor cached forever.
+    // Never let an old transaction invalidate a newer observation.
+    func confirm(_ target: DestinationSnapshot) -> Bool {
+        guard target.epoch == epoch else { return false }
+        let matches = target.matches(epoch)
+        guard target.epoch == epoch else { return false }
+        if !matches { changed() }
+        return matches
+    }
+
+    func changed(afterClick: Bool = false) {
+        refresh(afterClick:afterClick) { [weak self] generation in
             guard let self, let app = self.app, self.observer != nil else { return nil }
             guard app.isActive, !app.isTerminated else { return nil }
             if let fresh = DestinationSnapshot.sample(app,epoch:generation) { return fresh }
@@ -102,7 +112,7 @@ final class DestinationWatch {
         }
     }
 
-    func refresh(_ sample: @escaping @MainActor (UInt64) -> DestinationSnapshot?) {
+    func refresh(afterClick: Bool = false, _ sample: @escaping @MainActor (UInt64) -> DestinationSnapshot?) {
         sampling?.cancel()
         epoch &+= 1
         snapshot = nil
@@ -112,7 +122,7 @@ final class DestinationWatch {
         // AX notifications can arrive before the new editor becomes queryable.
         // Recovery only prepares a future shortcut. Never resume a cancelled paste.
         sampling = Task { @MainActor [weak self] in
-            for delay in [0, 60, 180, 400, 900, 2000] {
+            for delay in [afterClick ? 35 : 0, 60, 180, 400, 900, 2000] {
                 if delay > 0 {
                     do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
                 }
