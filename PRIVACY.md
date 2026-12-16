@@ -27,5 +27,10 @@ and shows counters in two native windows. The separate Debug driver reads the
 receiver status label and clipboard version. Debug --metrics writes fixed
 operational messages and timing summaries to stdout. Only enable it for tests.
 AX observers examine foreground focus identity and roles in selected apps.
+If the field is unavailable and the app reports its manual accessibility
+flag as disabled, SafeEye can request that the foreground process expose
+its accessibility tree using [AXManualAccessibility](https://www.electronjs.org/docs/latest/tutorial/accessibility).
+This can increase the client's resource use. It does not grant system access.
+SafeEye does not turn off accessibility features other clients may rely on.
 SafeEye does not query text values or titles there. The test driver alone
 checks its own receiver window title. Transient SHA-256 digests stay in memory.

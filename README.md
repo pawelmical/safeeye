@@ -110,6 +110,12 @@ access** in the menu. If prompted, allow clipboard access only if intended.
 Missing AX focus or unreadable text can cancel a captured paste. The health
 timer checks the tap and access every five seconds without reading the clipboard.
 
+If a paste is cancelled because the field cannot be verified, click the editor
+and wait for the filled eye icon before pressing Command-V again. SafeEye
+rechecks focus for a few seconds while an editor loads. A cancelled paste
+never resumes by itself. A filled eye indicates readiness to check a shortcut,
+not confirmed delivery.
+
 ## Verification
 
 Run `sh scripts/check-stage-a.sh` in a logged-in macOS session. Build both
