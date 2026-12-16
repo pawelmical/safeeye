@@ -21,12 +21,24 @@ for registered apps. Events before registration or outside these paths may escap
 Snapshot limits are 16 items, 16 types per item and 1 MiB of supported bytes
 in total. UTF-8, native UTF-16 and external UTF-16 with BOM are decoded.
 Each representation and two combinations of plain items are scanned. A block
-wins over review. Different plain alternatives and raw HTML or RTF require
-review even without a match. Markup is never rendered. Escapes, fragments,
+wins over review. Different plain alternatives and raw HTML require review
+even without a match. A restricted RTF reader accepts up to 128 KiB and
+24 nested groups. It checks text, escapes and a subset of Cocoa formatting
+without rendering markup or resolving resources. Both the raw representation
+and decoded text must pass scanning. The decoded text must match a plain
+alternative byte for byte in UTF-8 for automatic replay. Unsupported RTF,
+including fields and attachments, requires review. Escapes, fragments,
 alternate encodings and app-specific transformations can hide a credential.
 Opaque types are not fetched. Unknown types, decoding failures, oversized or
 unreadable data prevent replay. This can interrupt ordinary rich, file or image
 pastes. Providers may stall or allocate memory before byte limits can be checked.
+
+An incomplete scan can offer an explicit plain copy if a single nonempty
+UTF-8 representation matches the selected plain text, no scanned candidate
+requires review or blocking, and no recognized privacy marker is present.
+The guard validates the destination, stamp and clipboard generation again.
+This action replaces the clipboard and ends the transaction without posting
+a shortcut. Like redaction, the final check and write are not atomic.
 
 ## Timing
 

@@ -40,6 +40,9 @@ your Mac. See the [test record](docs/Results.md) for failed attempts and limitat
 - Optional Apple on-device classification of ambiguous cases. Off by default.
 - Cancel paste, Allow once or Copy redacted text. Copy replaces the entire
   clipboard with `[REDACTED]` and does not paste it.
+- If extra formats prevent a complete check, **Copy Plain Text** may be
+  available for one checked UTF-8 item. It discards formatting and all
+  other clipboard formats. Press ⌘V again for a new check.
 - A local synthetic receiver for delivery testing.
 
 ## How it works
@@ -136,7 +139,8 @@ See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 ## Security limitations
 
 Typing, menu pastes, other shortcuts, file access by agents and rich paste
-encodings can evade detection. Raw HTML and RTF require review. Focus and clipboard races remain
+encodings can evade detection. HTML requires review. Simple RTF may pass
+when its decoded text exactly matches the plain text. Focus and clipboard races remain
 possible. Credentials can be missed. Never rely on one layer. Review
 [Security](SECURITY.md) for exact matching limits and timing risks.
 
