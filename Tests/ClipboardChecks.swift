@@ -38,6 +38,32 @@ struct ClipboardChecks {
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[2].1).stamp)
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[4].1).stamp)
         print("PASS 19 clipboard policies + generation, payload and format drift")
+        var failures = 0
+        func check(_ name: String, _ formats: [String:Data], _ expected: Verdict, replay: Bool = true) async {
+            let snap = ClipboardSnapshot(version:1,items:[formats])
+            let result = await snap.inspect(vault:v,ai:false)
+            if result?.verdict != expected || replay != snap.stamp.canReplay {
+                failures += 1
+                print("FAIL",name,String(describing:result?.verdict),"replay",snap.stamp.canReplay)
+            }
+        }
+        for value in ["SafeEye test", "Zażółć 😀\nDrugi wiersz", "let x = { 1 }", secret] {
+            let a = NSAttributedString(string:value,attributes:[.font:NSFont.systemFont(ofSize:13)])
+            let rtf = try a.data(from:NSRange(location:0,length:a.length),documentAttributes:[.documentType:NSAttributedString.DocumentType.rtf])
+            await check("AppKit triple",["public.rtf":rtf,"public.utf8-plain-text":Data(value.utf8),
+                "public.utf16-external-plain-text":value.data(using:.utf16)!],value == secret ? .block : .allow)
+        }
+        for raw in [#"{\rtf1\ansi other}"#, #"{\rtf1\ansi safe"#, #"{\rtf1\ansi safe{\object}}"#,
+                    #"{\rtf1\ansi safe{\field{\*\fldinst INCLUDEPICTURE "https://example.invalid"}}}"#,
+                    #"{\rtf1\ansi safe{\*\unknown data}}"#, #"{\rtf1\ansi safe}tail"#] {
+            await check("unsafe or divergent RTF",["public.utf8-plain-text":plain,"public.rtf":Data(raw.utf8)],.review)
+        }
+        let hidden = #"{\rtf1\ansi pushover_\b token=\#(String(repeating:"aB3",count:10))}"#
+        await check("split RTF secret",["public.utf8-plain-text":plain,"public.rtf":Data(hidden.utf8)],.block)
+        await check("opaque alongside plain",["public.utf8-plain-text":plain,"org.example.opaque":Data()],.review,replay:false)
+        await check("opaque alongside secret",["public.utf8-plain-text":token,"org.example.opaque":Data()],.block,replay:false)
+        if failures > 0 { exit(1) }
+        print("PASS AppKit RTF equivalents, rich divergence, split secret and opaque formats")
         if CommandLine.arguments.contains("--native") {
             let pb = NSPasteboard.withUniqueName()
             defer { pb.releaseGlobally() }
