@@ -5,6 +5,8 @@ mkdir -p .build/tmp .build/cache
 export TMPDIR="$PWD/.build/tmp" CLANG_MODULE_CACHE_PATH="$PWD/.build/cache"
 swiftc -swift-version 6 -O SafeEyeCore/*.swift Tests/CoreChecks.swift -o .build/core-checks
 .build/core-checks "$@"
+swiftc -swift-version 6 -O SafeEyeCore/*.swift Tests/FalsePositiveChecks.swift -o .build/false-positive-checks
+.build/false-positive-checks
 swiftc -swift-version 6 SafeEyeTests/DeliveryCheck.swift scripts/test-delivery.swift -o .build/test-delivery
 .build/test-delivery
 if grep -nE '(^|[^[:alnum:]_])(NSLog|os_log|Logger|print|debugPrint|dump)[ (]' SafeEyeApp/*.swift Integrations/PasteGuard/*.swift SafeEyeCore/*.swift SafeEyeTests/*.swift SafeEyeReceiver/*.swift; then
