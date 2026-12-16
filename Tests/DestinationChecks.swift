@@ -32,5 +32,30 @@ struct DestinationChecks {
             exit(1)
         }
         print("PASS temporary AX failure recovers without another notification")
+
+        var staleCalls = 0
+        watch.refresh { _ in staleCalls += 1; return nil }
+        precondition(watch.snapshot == nil)
+        let until = ContinuousClock.now + .seconds(1)
+        while staleCalls == 0 && ContinuousClock.now < until { await Task.yield() }
+        precondition(staleCalls == 1)
+        watch.refresh(sample)
+        let next = watch.epoch
+        try? await Task.sleep(for:.milliseconds(120))
+        precondition(staleCalls == 1 && watch.snapshot?.epoch == next && calls == 3)
+        print("PASS focus change cancels old retry and successful sample stops recovery")
+
+        watch.refresh(sample)
+        watch.reset()
+        await Task.yield()
+        precondition(watch.snapshot == nil && calls == 3)
+        watch.refresh { generation in
+            watch.reset() // Simulate invalidation during a synchronous AX read.
+            return sample(generation)
+        }
+        let limit = ContinuousClock.now + .seconds(1)
+        while calls < 4 && ContinuousClock.now < limit { await Task.yield() }
+        precondition(calls == 4 && watch.snapshot == nil)
+        print("PASS reset before and during a sample prevents stale publication")
     }
 }
