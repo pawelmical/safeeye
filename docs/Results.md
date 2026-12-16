@@ -6,6 +6,65 @@ ChatGPT on this Mac. This is manual feedback. The app versions, exact
 fixture, control deliveries and response to each action were not recorded.
 It does not establish support across clients or versions.
 
+## Third independent review of PR #1 · 16 December 2026
+
+A comma after a closing quote was an unconditional boundary, so
+`PASSWORD="example",Secret`, `"$TEST",Secret` and `"${TEST}",Secret` were ALLOW on
+8f1a39a (baseline BLOCK). The comma now separates only with code or structural context
+and a following entry, or with nothing after it. A spaced comma without context is
+REVIEW. 13 AUD scenarios were added: 6 failing reproductions and 7 ALLOW controls. The
+248-scenario corpus matches 140, 242 and 248 expectations for 64f593f, 8f1a39a and the
+current scanner. All 114 expected-BLOCK cases block. Only the 6 intended verdicts
+changed. The 47-case independent harness is unchanged. Stage A passed. Debug and Release
+built and verified for both targets. The prose 10 KiB median is 1.358 ms, the same as
+8f1a39a.
+
+## Second independent review of PR #1 · 16 December 2026
+
+Seven further BLOCK → ALLOW regressions on 8b4612b were reproduced and fixed.
+A harmless prefix followed by text after an unmatched `)`, `]`, `}` or a closing quote
+no longer hides that text. `Bearer syntheticpass for testing` is REVIEW. A
+distinctive `sk-proj-` prefix with a long letter-digit run blocks after letters. The
+value extent now needs positive evidence of a syntactic boundary. 24 AUD scenarios
+were added: 14 reproduce regressions, 10 are ALLOW controls. The 235-scenario corpus
+matches 135, 187, 221 and 235 expectations for 64f593f, 209909c, 8b4612b
+and the current scanner. All 109 expected-BLOCK cases block. Only the 14 intended
+verdicts changed against 8b4612b. The 47-case independent harness is unchanged. Stage A
+passed. Debug and Release built and verified for both targets. The prose 10 KiB median
+is 1.333 ms, the same as 8b4612b. See [Detection](Detection.md).
+
+## Independent security review of PR #1 · 16 December 2026
+
+A 47-case independent harness reproduced exactly against 64f593f and 209909c.
+29 verdicts were weaker than the original. 24 were accepted and fixed in
+SafeEyeCore/Assignment.swift and the provider rules. Five were rejected
+with justification: `password=true`, `password=process.env.X`,
+`let token: String`, a UUID after "login", and `user=` without Pushover
+context as REVIEW. The current scanner has no automatic ALLOW for any
+accepted finding. 13 are BLOCK, 2 entropy cases are REVIEW as originally, and 9 ambiguous cases are REVIEW. 63 paired AUD scenarios
+were added. The 211-scenario corpus matches 122, 176 and 211 expectations for
+64f593f, 209909c and the current scanner. All 96 expected-BLOCK cases block.
+MIX-23, MIX-24 and MIX-28 changed from BLOCK to REVIEW explicitly. All other
+suites passed. Debug and Release built and verified for both targets.
+Prose scanning is about 18% slower than 64f593f. The 10 KiB median is 1.328 ms.
+See [Detection](Detection.md).
+
+## Scanner false positives on 64f593f · 16 December 2026
+
+Branch fix/scanner-false-positives. Only deterministic scanning changed.
+Baseline `sh scripts/check-stage-a.sh` passed, and Debug and Release built
+for both targets with strict codesign verification. A new 148-scenario
+synthetic corpus matched 90 expectations against the original scanner.
+All 68 expected-BLOCK cases were blocked. The mismatches were source
+declarations, environment lookups, placeholders, hex identifiers near
+"auth", "key" or "login", a `disk-…` identifier matched as OpenAI, and
+`user=` treated as Pushover without context. After the change 148/148
+match: 51 BLOCK→ALLOW, 5 REVIEW→ALLOW and 2 BLOCK→REVIEW. No verdict was
+raised. The 125 core assertions and other suites passed unchanged. Debug
+and Release rebuilt and verified. Optimized prose scanning is about 8–9%
+slower, with a 10 KiB median of 1.227 ms against 1.129 ms. See [Detection](Detection.md)
+for rules, limitations and timings. These are synthetic results only.
+
 ## Personal-use follow-up on 32b2525
 
 The menu now distinguishes paused, unavailable, outside selection, unknown
