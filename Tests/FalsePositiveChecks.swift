@@ -292,6 +292,23 @@ struct FalsePositiveChecks {
         add("AUD-62-json-null-then-key", "AUD", .allow, "{\"password\": null, \"retries\": 3}", "comma separates JSON entries after a quoted key")
         add("AUD-63-json-null-then-literal", "AUD", .block, "{\"password\": null, \"token\": \"Synthetic987\"}", "null entry does not hide the next literal")
 
+        // Second review: trailing content after a harmless prefix needs a real syntactic boundary.
+        add("AUD-64-paren-tail", "AUD", .block, "password=nil)Synthetic2026!", "unmatched ) is not a boundary")
+        add("AUD-65-bracket-tail", "AUD", .block, "password=null]Synthetic2026!", "unmatched ] is not a boundary")
+        add("AUD-66-brace-tail", "AUD", .block, "password=true}Synthetic2026!", "unmatched } is not a boundary")
+        add("AUD-67-quote-tail", "AUD", .block, "password=\"$TEST\"Synthetic2026!", "text joined to a closing quote")
+        add("AUD-68-placeholder-paren-tail", "AUD", .block, "password=example)Synthetic42", "placeholder prefix with trailing literal")
+        add("AUD-69-bearer-sentence", "AUD", .review, "Bearer syntheticpass for testing", "a following word is not prose evidence")
+        add("AUD-70-embedded-lower-digit", "AUD", .block, "abcsk-" + "proj-" + String(repeating: "ab3", count: 10), "distinctive prefix with a long letter-digit run")
+        add("AUD-71-call-closer", "AUD", .allow, "connect(password=nil)", "closing parenthesis of an open call")
+        add("AUD-72-call-closer-chain", "AUD", .allow, "connect(password=nil).retry()", "closer followed by punctuation")
+        add("AUD-73-call-closer-tail", "AUD", .block, "connect(password=nil)Synthetic2026", "closer joined to trailing text")
+        add("AUD-74-json-null-closer", "AUD", .allow, "{\"password\": null}", "closing brace of an open object")
+        add("AUD-75-object-null", "AUD", .allow, "const options = { password: null }", "object literal with null")
+        add("AUD-76-quote-then-space", "AUD", .allow, "password=\"$TEST\" ./run.sh", "whitespace after the closing quote")
+        add("AUD-77-quote-then-semicolon", "AUD", .allow, "export TOKEN=\"${TOKEN}\";", "semicolon after the closing quote")
+        add("AUD-78-enclosing-quote-tail", "AUD", .block, "echo \"password=nil\"Synthetic2026", "enclosing quote joined to trailing text")
+        add("AUD-79-bearer-prose-term", "AUD", .allow, "Requests use bearer authentication for testing.", "prose term after bearer")
         // MARK: EDGE · Unicode, multiline, boundaries and malformed input
         add("EDGE-01-empty", "EDGE", .allow, "", "empty input")
         add("EDGE-02-whitespace", "EDGE", .allow, " \n\t\r\n ", "whitespace only")
