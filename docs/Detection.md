@@ -1,7 +1,8 @@
 # Deterministic detection
 
-This page describes `SafeEyeCore/Scanner.swift` as of the scanner false-positive
-change. Everything runs locally on the pasted text. Nothing is logged or stored.
+This page describes `SafeEyeCore/Scanner.swift` and `SafeEyeCore/Assignment.swift`
+after the scanner false-positive change and its independent security review.
+Everything runs locally on the pasted text. Nothing is logged or stored.
 
 ## Order of evaluation
 
@@ -9,128 +10,186 @@ change. Everything runs locally on the pasted text. Nothing is logged or stored.
 2. **Protected Secrets.** An HMAC-SHA256 match at any byte offset returns BLOCK.
    If the 100,000-window budget is exhausted the result is REVIEW, as before.
    No pattern can lower either result.
-3. **Credential patterns.** Every rule is evaluated in order. The first rule
-   with a non-harmless match returns BLOCK with that rule's category.
-4. **Pushover user parameter without context.** REVIEW without a model context.
-5. **Context and entropy.** REVIEW with a fixed context label.
-6. Otherwise ALLOW.
+3. **Credential patterns.** Every rule checks every match in order. The first
+   rule with a literal match returns BLOCK with that rule's category. Ambiguous
+   matches are remembered and do not stop the scan.
+4. **Ambiguous assignment or bearer value.** REVIEW (method "Ambiguous value").
+5. **Pushover user parameter without context.** REVIEW.
+6. **Context and entropy.** REVIEW with a fixed context label.
+7. Otherwise ALLOW.
 
-The resulting precedence is BLOCK > REVIEW > ALLOW. A harmless match never ends
-the scan. Each assignment rule checks every match. Provider rules, the
-REVIEW stages and the entropy pass still run after harmless matches. The
-optional model can only escalate REVIEW to BLOCK. It is not consulted for
-BLOCK or for the Pushover user REVIEW.
+The resulting precedence is BLOCK > REVIEW > ALLOW. A harmless or ambiguous match
+never ends the scan and never hides another match. Stages 4 and 5 carry no model
+context, so the optional on-device model is never consulted for them. The model
+can only escalate stage 6 REVIEW to BLOCK.
 
 ## Provider rules (always BLOCK)
 
 Private key headers, GitHub (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
-`github_pat_`), Anthropic `sk-ant-`, OpenAI `sk-` / `sk-proj-` /
-`sk-svcacct-`, AWS `AKIA` / `ASIA`, Stripe `sk_`/`rk_` live and test, JWT,
-and explicit Pushover keys. The OpenAI and Anthropic prefixes must not
-follow a letter or digit, so words such as `disk-usage-…` and `task-…` no
-longer match. Provider rules do not inspect the value for placeholders.
+`github_pat_`), Anthropic `sk-ant-`, OpenAI `sk-` / `sk-proj-` / `sk-svcacct-` /
+`sk-admin-`, AWS `AKIA` / `ASIA`, Stripe `sk_`/`rk_` live and test, JWT and
+explicit Pushover keys. Provider rules never check for placeholders.
+
+- `sk-` and `sk-ant-` may follow anything except a letter. Digits and
+  percent-encoded separators such as `%20` or `%3D` are accepted. Words such as
+  `disk-usage-…` and `risk-…` do not match.
+- Distinctive prefixes (`sk-ant-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`)
+  also match right after letters when the value mixes upper case, lower case and
+  digits, as generated keys do. `abcsk-proj-<key>` blocks.
+  `task-proj-management-dashboard-v2` does not.
+- Input is not decoded or normalised.
 
 ## Assignment rules
 
 The configuration rule (`password`, `passwd`, `secret`, `token`, `api_key`,
 `access_token`, `authorization`, `session_token` and similar) and the Cloudflare
-rule match `key = value` or `key: value`. The value is classified as harmless only
-when it is one of the following. Anything else is treated as a literal and blocks.
+rule match `key = value` or `key: value`. `Assignment.classify` returns one of:
 
-| Harmless form | Examples | Constraint |
+- **harmless.** The value cannot be a credential literal. The match is skipped.
+- **ambiguous.** The value could be code or configuration. Result is REVIEW
+  unless something else blocks.
+- **literal.** Any value not positively recognised. Result is BLOCK.
+
+### Placeholders
+
+| Form | Class | Notes |
 | --- | --- | --- |
-| Placeholder | `YOUR_API_KEY`, `your_token`, `<YOUR_PASSWORD>`, `${API_KEY}`, `$TOKEN`, `{{ password }}`, `${{ secrets.X }}`, `REPLACE_ME`, `CHANGE_ME`, `xxxxxxxx`, `***`, exact `example` / `placeholder` / `redacted` | Whole value only. No digits in `<…>`, `{{…}}` or `your_…`. `$NAME` is uppercase. Masks are 3–16 characters. |
-| Null or boolean | `nil`, `null`, `None`, `undefined`, `true` | Whole value only. |
-| Type annotation | `token: String`, `password: String?`, `token: Optional[str]`, `password: str` | `:` separator. A following `= …` is classified separately, so `token: String = "…"` still blocks. |
-| Environment lookup | `process.env.X`, `os.getenv("X")`, `os.environ["X"]`, `System.getenv("X")`, `std::env::var("X")?`, `ENV.fetch("X")`, `ProcessInfo.processInfo.environment["X"]`, `Environment.GetEnvironmentVariable("X")` | Quoted names are uppercase snake case. A single argument. Only an empty or null fallback. `os.getenv("X", "literal")` blocks. |
-| Code reference | `getPassword()`, `config.apiKey`, `try keychain.password(for: account)`, `BuildConfig.API_TOKEN` | `=` separator, spaced `=` or a declaration keyword (`let`, `const`, `val`, …). Call arguments are identifiers only. Dotted references without a call need a declaration, a `self.`/`this.`/`cls.` target or a common code root (`self`, `config`, `settings`, `os`, `process`, …). |
-| Same-name parameter | `self.password = password`, `this.token = token` | Only with `self.`/`this.`/`cls.` or a declaration. `password = password` and `db.password = password` block. |
+| `<YOUR_PASSWORD>`, `<TOKEN>`, `<your-api-key>`, `<github_token>` | harmless | Optional `your`, an optional word, then a credential noun such as token, password, secret, key, api key or credentials. `<Blue.Cactus>` is a literal. |
+| `YOUR_API_KEY`, `YOUR_PASSWORD_HERE`, `your_stripe_api_key`, `your-api-key-here` | harmless | One separator style, an optional word, then a credential noun. `YOUR_RANDOM-PASSPHRASE` and `your-private-passphrase` are literals. |
+| `REPLACE_ME`, `REPLACE_WITH_YOUR_PASSWORD`, masks `xxx`–16 × `x`, `***`, `...`, exact `example`, `placeholder`, `redacted` | harmless | Whole value only. |
+| `{{ password }}`, `{{ .Values.token }}`, `${{ secrets.GITHUB_TOKEN }}` | harmless | No digits. |
+| `${NAME}`, `$NAME` unquoted or in double quotes | harmless | `$NAME` is uppercase without digits. `$TEST987654` is a literal. |
+| `'${NAME}'`, `'$NAME'` in single quotes | ambiguous | Shells and SQL do not interpolate single quotes. Some formats do. |
+| `changeme`, `CHANGE_ME`, `replace_me`, `changeit` | ambiguous | Common default passwords. |
 
-Quoted values are literals. Only a quoted value whose entire content is a
-placeholder is harmless (`"<TOKEN>"`, `"${API_TOKEN}"`). `"<TOKEN> more"` blocks.
+Quoted values are literals unless the entire quoted content is a placeholder.
 For `Authorization`, a leading `Bearer`, `Basic`, `Token` or `Digest` scheme is
 removed before the placeholder check.
 
-The value is read up to the end of the line, a top-level `;` or `,`, an unbalanced
-closing bracket, an unmatched quote or a `//` / ` #` comment, for at most 512
-UTF-16 units. A longer expression is treated as a literal. A comment never
-suppresses another match. A credential inside it is still checked by all rules
-and the entropy pass.
+### Source-code evidence
+
+Code evidence must be local to the line. Any one of these counts:
+
+- a declaration keyword starting the statement (after the last `;`, `{` or `}`)
+  and ending right before the key, e.g. `let`, `var`, `const`, `val`, `auto`,
+  `String` or `private let`. Prose such as `my private password = …` and
+  earlier statements such as `// private key setup; password = …` do not count;
+- a `self.`, `this.` or `cls.` target starting the statement;
+- an open parenthesis before the key (a parameter list).
+
+Whitespace around `=` is not code evidence.
+
+| Value | Class |
+| --- | --- |
+| `nil`, `null`, `None`, `undefined`, `true`, `false` | harmless |
+| Environment lookup: `process.env.X`, `os.getenv("X")`, `os.environ["X"]`, `System.getenv("X")`, `std::env::var("X")?`, `ENV.fetch("X")`, `ProcessInfo.processInfo.environment["X"]`, `Environment.GetEnvironmentVariable("X")` | harmless. Quoted names are uppercase snake case, with one argument and only an empty or null fallback. |
+| `: Type` annotation (`String`, `str`, `Optional[str]`, …) with code evidence, a structural type (`?`, `[]`, `<>`, `\|`), or a trailing `;` | harmless. `token: String = …` classifies the default separately. |
+| `: Type` annotation without that evidence, e.g. YAML `password: String` | ambiguous |
+| Reference or call with identifier arguments (`config.apiKey`, `getPassword()`, `try keychain.password(for: account)`) and code evidence | harmless |
+| Reference whose final symbol mirrors the key: lowerCamel or UPPER_SNAKE ending with it (`settings.DB_PASSWORD`, `getPassword()`) | harmless |
+| Reference without evidence, spaced `=` (`password = app.Synthetic123`, `password = Winter(Summer)`) | ambiguous |
+| Reference without evidence, unspaced `=` (`password=app.Synthetic123`) | literal |
+| Same name as the key (`self.password = password`) | harmless with declaration or member evidence, otherwise literal |
+| Anything else, including calls with literal arguments | literal |
+
+### Value extent
+
+A quoted value ends at its closing quote on the same line. If there is no
+closing quote it is a literal. An unquoted value is read for at most 512 UTF-16
+units, otherwise it is a literal. It ends at:
+
+- the end of the line, a ` #` comment or an unbalanced closing bracket;
+- the closing quote of a string that encloses the key, e.g. `-H "Authorization: …"`;
+- `;`, `,` or `//`, but only with code evidence, or when only whitespace follows,
+  or (for `,`) after a quoted key or inside `{`/`[`. So `password=nil;Secret`,
+  `password=null,Secret` and `password=nil//Secret` are each read as one literal.
+
+A comment or later text never suppresses another match. All rules and the entropy
+pass still check it.
 
 ## Bearer rule
 
-`Bearer <value>` blocks unless the value is a placeholder or a single prose
-word: 1–15 lowercase letters, or one capital followed by lowercase letters.
-For example `Bearer example` and "bearer authentication" are allowed.
+`Bearer <value>` outside an Authorization assignment:
+
+- harmless for a placeholder (`Bearer example`) or prose: a word such as
+  "token", "authentication" or "scheme", or a sentence that continues with
+  another lowercase word;
+- ambiguous for any other 1–15 letter word (`Bearer syntheticpass`);
+- a literal otherwise.
+
+`Authorization: Bearer syntheticpass` is still a literal through the assignment rule.
 
 ## Pushover
 
 | Input | Verdict |
 | --- | --- |
 | `pushover_token`, `pushover_api_token`, `pushover_user_key`, `user_key` with a 30-character value | BLOCK (Pushover) |
-| `token=` or `user=` with a 30-character value and the word "pushover" anywhere in the input, e.g. `api.pushover.net` | BLOCK (Pushover) |
+| `token=` or `user=` with a 30-character value and the word "pushover" anywhere in the input | BLOCK (Pushover) |
 | `token=` with a 30-character value and no Pushover context | BLOCK (Configuration credential) |
 | `user=` with a 30-character value and no Pushover context | REVIEW (Possible Pushover user key), no model |
 | `user_id`, `userId` and similar names | Not a Pushover rule. Entropy rules apply. |
 | A registered value | BLOCK (Protected secret) |
 
-## Context and entropy (REVIEW)
+## Context and entropy (REVIEW only)
 
 A candidate is 20–256 characters of `[A-Za-z0-9_+/=-]`. If it starts with
 `name=` and the rest is at least 20 characters, only the rest is judged.
-A candidate needs Shannon entropy ≥ 3.5 bits per byte and a nearby hint word:
+A candidate needs Shannon entropy ≥ 3.5 bits per byte and a nearby hint word.
+Entropy never produces BLOCK.
 
 - Hints are whole words or camelCase parts: credential, auth, secret, token,
-  password, api key, key, pushover, cloudflare, login. `keyboard`, `author` and
-  `tokenizer` are not hints.
-- Hex and UUID-shaped candidates (`[0-9a-fA-F-]` only) need a strong word within
-  32 characters: credential, authorization, secret, token, password, pwd, api key,
-  access key or private key. This covers commit hashes, checksums, trace and
-  request IDs.
-- Candidates made only of letters, `_` and `-` are treated as identifiers.
+  password, api key, key, pushover, cloudflare, login.
+- Hex/UUID candidates and letter-only candidates need a strong word within 32
+  characters: credential, authorization, secret, token, password, pwd, api key,
+  access key or private key.
+- Letter-only candidates are code identifiers unless their case changes like
+  random text, averaging under three letters per camelCase word.
+  `AbCdEfGh…` after "API key is" is REVIEW. `refreshAuthenticationToken…` is not.
 - `sha1-`, `sha256-`, `sha384-` and `sha512-` integrity strings are skipped.
 
-## Known false positives (still BLOCK or REVIEW)
+## Known false positives (BLOCK or REVIEW)
 
-- A literal default or fallback, e.g. `os.getenv("X", "dev")`, blocks.
-- Subscripts other than environment lookups, e.g. `credentials["password"]`, block.
-- Object literals with references, e.g. `{ apiKey: config.apiKey }` (`:` separator), block.
-- References with uncommon roots and no declaration, e.g. `password = vault.read`, block.
-- OpenAPI or YAML structure such as `token:` followed by a nested key on the next line.
-- `{{ … }}` or `${{ … }}` placeholders that contain digits.
-- Prose such as "Authorization: Bearer tokens are…" still blocks.
-- High-entropy non-hex values near hint words still REVIEW, e.g. a cache key.
+- Literal env defaults (`os.getenv("X", "dev")`) and non-env subscripts
+  (`credentials["password"]`) block.
+- `{ apiKey: config.apiKey }` blocks because `:` references are YAML-like literals.
+- Python or INI-like `password = vault.read()` without code evidence or a mirrored
+  name is REVIEW. TypeScript class fields with only `private` are REVIEW.
+- YAML `password: String` is REVIEW. `changeme` and single-quoted variables are REVIEW.
+- A short `Bearer word` outside prose is REVIEW.
+- `{{ … }}` placeholders with digits, "Authorization: Bearer tokens are…", and
+  OpenAPI `token:` followed by a nested key still block.
 
 ## Known false negatives
 
-These are accepted risks of the narrower rules. Use Protected Secrets for values
-without a recognisable format.
+These are accepted risks. Use Protected Secrets for values without a recognisable format.
 
-- `password: String` (and the other listed type names) in YAML is allowed even if
-  the password is literally that word.
-- A dotted value with a common code root and spaces, e.g. `password = config.x`
-  in an INI file, is allowed.
-- `Bearer` followed by up to 15 letters without digits is allowed.
-- Random letter-only values (no digits) near a hint word are not reviewed.
+- Placeholder-vocabulary values such as `your-private-key`, `<Blue_Token>` or
+  `YOUR_RANDOM_PASSWORD` are allowed.
+- A mirrored symbol such as `password = Corp.PASSWORD` or `password = x.dbPassword`
+  is allowed.
+- Booleans, null and full env-lookup expressions are allowed in any file type,
+  e.g. `password=true`, `password=process.env.X`.
+- With code evidence, text after `;` or `,` is not part of the value, e.g.
+  `let password = nil;Secret`. Text after the closing quote of an enclosing
+  string is not part of the value. Other rules still check that text.
+- Letter-only values in a single case near hint words are not reviewed.
 - Hex values with only a weak hint (auth, key, login) are not reviewed.
-- Values after a top-level comma, e.g. `password = cfg.x, "literal"`, are not
-  checked by the assignment rule. The entropy pass may still REVIEW them.
+- Bearer prose: a short word followed by another lowercase word is allowed.
 - A `user=` Pushover user key without context is REVIEW, not BLOCK.
 - Unchanged from before: Unicode look-alike separators, zero-width characters
-  inside key names, escaped or encoded values, and `SECRET_KEY=` (no matching
-  key form) are not detected by assignment rules.
-- With registered values and an exhausted HMAC budget, the result is REVIEW
-  before provider rules run. This behaviour is unchanged and is outside this change.
+  in key names, escaped or encoded values, `SECRET_KEY=` (no matching key
+  form), and the REVIEW returned before provider rules when the HMAC budget is
+  exhausted.
 
 ## Test methodology
 
-`Tests/FalsePositiveChecks.swift` contains 148 named scenarios, each with an
-ID, group, expected verdict and rationale. Synthetic values are generated at
-runtime from a fixed seed and fragments such as `"gh" + "p_"`. Failure output
-names the case, expected verdict, actual verdict and category. It never prints input.
-Protected cases use an in-memory `Protected` with a fixed synthetic key.
-No AppKit, clipboard, Keychain or model is involved. `scripts/check.sh`
-runs the corpus. `--report --tsv PATH` records verdicts without failing.
+`Tests/FalsePositiveChecks.swift` contains 211 named scenarios. Each has an ID,
+group, expected verdict and rationale. Synthetic values are generated at runtime
+from a fixed seed and fragments such as `"gh" + "p_"`. Failure output names the
+case and both verdicts but never prints input. Protected cases use an in-memory
+`Protected` with a fixed synthetic key. No AppKit, clipboard, Keychain or model
+is involved. `scripts/check.sh` runs the corpus. `--report --tsv PATH` records
+verdicts without failing.
 
 | Group | Cases | Content |
 | --- | ---: | --- |
@@ -141,42 +200,48 @@ runs the corpus. `--report --tsv PATH` records verdicts without failing.
 | POS | 26 | Provider tokens, literal assignments, REVIEW positives |
 | MIX | 28 | Harmless and sensitive candidates together, bypass attempts |
 | EDGE | 15 | Empty, CRLF, Unicode, NUL, zero width, long lines, size limit |
+| AUD | 63 | Independent review findings as pairs: spaced and unspaced, quoted and unquoted, declarations and prose, placeholders and plausible passwords, provider boundaries, strong and weak entropy context, bearer, registered overrides, mixed inputs |
+
+One expectation change is explicit. MIX-23 (`db.password = Correct.Horse`), MIX-24
+(`password = Correct.Horse`) and MIX-28 (`my password = Correct.Horse`) moved from
+BLOCK to REVIEW. The review asked for REVIEW when a spaced reference-shaped value
+lacks code evidence. None of them is ALLOW.
 
 ## Measured results (16 December 2026, this Mac)
 
-macOS 27.2.1 arm64, Xcode 27.3, Swift 6.4.4, `-O`. These are synthetic corpus
-results. They are not production accuracy or real-world detection rates.
+macOS 27.2.1 arm64, Xcode 27.3, Swift 6.4.4, `-O`. These are synthetic results.
+They are not production accuracy or real-world detection rates.
 
-| Corpus | Original scanner | This change |
-| --- | ---: | ---: |
-| Scenarios matching expectation | 90/148 | 148/148 |
-| BLOCK → ALLOW | — | 51 |
-| REVIEW → ALLOW | — | 5 |
-| BLOCK → REVIEW | — | 2 (Pushover `user=` without context; review after a harmless line) |
-| Expected-BLOCK cases blocked | 68/68 | 68/68 |
-| Verdicts raised | — | 0 |
+| Corpus (211) | 64f593f original | 209909c first PR | Current |
+| --- | ---: | ---: | ---: |
+| Scenarios matching expectation | 122 | 176 | 211 |
+| Expected-BLOCK cases blocked | 96/96 | 78/96 | 96/96 |
 
-Two existing suites are unchanged: 125 core assertions and 19 clipboard policies.
+An independent 47-case review harness compared the same three versions.
+Against `64f593f`, the current scanner returns ALLOW for 4 cases that were
+BLOCK or REVIEW: `password=true`, `password=process.env.SYNTHETIC`,
+`let token: String` and a UUID after "login". It returns REVIEW instead of BLOCK
+for 10 cases: 9 ambiguous values and the Pushover `user=` parameter. All other cases are identical to `64f593f`.
 
-Scan time in ms, two alternating runs of the old and new binaries. Medians from
-the second run, p95 from the same run. 50 samples after 5 warmups, 15 samples
-at 1000 KiB. "Source" is repeated Swift with credential-named declarations.
-The old scanner stopped at its first (false) BLOCK on source, so those old
-timings cover less work.
+Scan time in ms, two alternating rounds of all three binaries, second-round
+median and p95. 50 samples after 5 warmups, 15 samples at 1000 KiB. "Source" is
+repeated Swift with credential-named declarations. The original scanner stopped
+at its first (false) BLOCK on source.
 
-| Input | Old median / p95 | New median / p95 |
-| --- | ---: | ---: |
-| Prose 1 KiB | 0.119 / 0.126 | 0.130 / 0.131 |
-| Prose 10 KiB | 1.129 / 1.221 | 1.227 / 1.255 |
-| Prose 100 KiB | 11.127 / 11.366 | 12.085 / 12.357 |
-| Prose 1000 KiB | 110.710 / 111.616 | 120.464 / 120.965 |
-| Source 1 KiB | 0.042 / 0.047 (BLOCK) | 0.123 / 0.124 (ALLOW) |
-| Source 10 KiB | 0.384 / 0.402 (BLOCK) | 1.220 / 1.262 (ALLOW) |
-| Source 100 KiB | 3.781 / 3.877 (BLOCK) | 11.891 / 12.124 (ALLOW) |
-| Source 1000 KiB | 37.716 / 38.128 (BLOCK) | 118.612 / 119.216 (ALLOW) |
-| 10 KiB, 1 registered | 11.168 / 11.396 | 10.845 / 11.001 |
+| Input | 64f593f | 209909c | Current |
+| --- | ---: | ---: | ---: |
+| Prose 1 KiB | 0.118 / 0.119 | 0.125 / 0.128 | 0.138 / 0.143 |
+| Prose 10 KiB | 1.126 / 1.146 | 1.217 / 1.241 | 1.328 / 1.355 |
+| Prose 100 KiB | 11.203 / 11.368 | 11.980 / 12.111 | 13.180 / 13.344 |
+| Prose 1000 KiB | 110.027 / 111.335 | 119.641 / 120.639 | 131.402 / 132.876 |
+| Source 10 KiB | 0.384 / 0.392 (BLOCK) | 1.194 / 1.228 | 1.291 / 1.312 |
+| Source 1000 KiB | 37.092 / 37.461 (BLOCK) | 118.085 / 120.319 | 127.484 / 128.005 |
+| 10 KiB, 1 registered | 10.788 / 11.047 | 10.971 / 11.600 | 11.056 / 11.282 |
 
-Prose is about 8–9% slower because of the extra Pushover context search and
-assignment checks. Ordinary 10 KiB stays under the 5 ms target. The registered
-case still exceeds it because of the HMAC sweep, which this change does not touch.
-Reproduce with `.build/benchmark --sizes` after `sh scripts/check.sh`.
+Prose is about 18% slower than the original, mainly because of the embedded-provider
+pass and the Pushover context search. Ordinary 10 KiB stays under the 5 ms target. The
+registered case still exceeds it because of the HMAC sweep, which is unchanged.
+Bounded pathological inputs (nested calls, unbalanced quotes and brackets at the
+512-unit bound) took under 1 ms. About 1 MB of repeated assignments, bearer
+words or `disk-` words took 52–214 ms. Reproduce with `.build/benchmark --sizes`
+after `sh scripts/check.sh`.

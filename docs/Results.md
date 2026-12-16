@@ -6,6 +6,22 @@ ChatGPT on this Mac. This is manual feedback. The app versions, exact
 fixture, control deliveries and response to each action were not recorded.
 It does not establish support across clients or versions.
 
+## Independent security review of PR #1 · 16 December 2026
+
+A 47-case independent harness reproduced exactly against 64f593f and 209909c.
+29 verdicts were weaker than the original. 24 were accepted and fixed in
+SafeEyeCore/Assignment.swift and the provider rules. Five were rejected
+with justification: `password=true`, `password=process.env.X`,
+`let token: String`, a UUID after "login", and `user=` without Pushover
+context as REVIEW. The current scanner has no automatic ALLOW for any
+accepted finding. 13 are BLOCK, 2 entropy cases are REVIEW as originally, and 9 ambiguous cases are REVIEW. 63 paired AUD scenarios
+were added. The 211-scenario corpus matches 122, 176 and 211 expectations for
+64f593f, 209909c and the current scanner. All 96 expected-BLOCK cases block.
+MIX-23, MIX-24 and MIX-28 changed from BLOCK to REVIEW explicitly. All other
+suites passed. Debug and Release built and verified for both targets.
+Prose scanning is about 18% slower than 64f593f. The 10 KiB median is 1.328 ms.
+See [Detection](Detection.md).
+
 ## Scanner false positives on 64f593f · 16 December 2026
 
 Branch fix/scanner-false-positives. Only deterministic scanning changed.
