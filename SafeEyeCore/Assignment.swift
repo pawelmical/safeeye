@@ -116,7 +116,29 @@ enum Assignment {
 
     // MARK: Value extent
 
-    private enum End { case line, closer, separator, comment, enclosing }
+    private enum End { case line, closer, separator, comment, enclosing, uncertain }
+
+    /// What follows a closing quote.
+    private enum Follow { case boundary, joined, uncertain }
+
+    private static func restBlank(_ s: NSString, from: Int) -> Bool {
+        var j = from
+        while j < s.length { let c = s.character(at: j); if c == 10 || c == 13 { return true }; if !isBlank(c) { return false }; j += 1 }
+        return true
+    }
+
+    /// After a closing quote. A comma directly after the quote is part of a shell
+    /// word (`"$X",Secret` is one value), so it separates only with context: code
+    /// evidence or structure, and a new entry after it, or nothing after it.
+    /// A spaced comma without that context is uncertain. Text joined to the comma is not a boundary.
+    private static func afterQuote(_ s: NSString, at index: Int, _ site: Site) -> Follow {
+        guard index < s.length, s.character(at: index) == 44 else {
+            return boundary(s, at: index, afterQuote: true) ? .boundary : .joined
+        }
+        if restBlank(s, from: index + 1) { return .boundary }
+        if (site.code || site.structured) && startsEntry(s, at: index + 1) { return .boundary }
+        return index + 1 < s.length && isBlank(s.character(at: index + 1)) ? .uncertain : .joined
+    }
 
     /// True at the end of input or line, at whitespace, or at punctuation that cannot
     /// continue a credential: `,` `;` `)` `]` `}` `.`. Text joined directly to a
@@ -162,11 +184,6 @@ enum Assignment {
     private static func unquoted(_ s: NSString, from start: Int, _ site: Site) -> (String, End)? {
         let limit = min(s.length, start + Self.limit)
         var depth = 0, quote: unichar = 0, i = start
-        func restBlank(_ from: Int) -> Bool {
-            var j = from
-            while j < s.length { let c = s.character(at: j); if c == 10 || c == 13 { return true }; if !isBlank(c) { return false }; j += 1 }
-            return true
-        }
         var end = End.line
         scan: while i < limit {
             let c = s.character(at: i)
@@ -179,9 +196,11 @@ enum Assignment {
             switch c {
             case 10, 13: break scan
             case _ where site.enclosing != 0 && c == site.enclosing && depth == 0:
-                if boundary(s, at: i + 1, afterQuote: true) { end = .enclosing; break scan }
-                i += 1
-                continue
+                switch afterQuote(s, at: i + 1, site) {
+                case .boundary: end = .enclosing; break scan
+                case .uncertain: end = .uncertain; break scan
+                case .joined: i += 1; continue
+                }
             case 34, 39, 96: quote = c
             case 40, 91, 123: depth += 1
             case 41, 93, 125:
@@ -189,7 +208,7 @@ enum Assignment {
                 let opened = c == 41 ? site.openParens : site.openBrackets
                 if opened && boundary(s, at: i + 1) { end = .closer; break scan }
             case 59, 44:
-                if depth == 0 && (restBlank(i + 1)
+                if depth == 0 && (restBlank(s, from: i + 1)
                     || ((site.code || (c == 44 && site.structured)) && startsEntry(s, at: i + 1))) { end = .separator; break scan }
             case 47:
                 if depth == 0 && site.code && i + 1 < s.length && s.character(at: i + 1) == 47 { end = .comment; break scan }
@@ -204,7 +223,7 @@ enum Assignment {
     }
 
     /// Reads a quoted value up to its closing quote on the same line.
-    private static func quoted(_ s: NSString, from start: Int) -> String? {
+    private static func quoted(_ s: NSString, from start: Int, _ site: Site) -> (String, Follow)? {
         let quote = s.character(at: start)
         var i = start + 1
         while i < min(s.length, start + Self.limit) {
@@ -213,8 +232,9 @@ enum Assignment {
             if c == 10 || c == 13 { return nil }
             if c == quote {
                 // Text joined to the closing quote belongs to the same value.
-                guard boundary(s, at: i + 1, afterQuote: true) else { return nil }
-                return s.substring(with: NSRange(location: start + 1, length: i - start - 1))
+                let follow = afterQuote(s, at: i + 1, site)
+                guard follow != .joined else { return nil }
+                return (s.substring(with: NSRange(location: start + 1, length: i - start - 1)), follow)
             }
             i += 1
         }
@@ -228,11 +248,18 @@ enum Assignment {
         let site = site(s, key: match.range(withName: "key"), separator: match.range(withName: "sep"))
         let start = match.range(withName: "q").location
         if [34, 39, 96].contains(s.character(at: start)) {
-            guard let content = quoted(s, from: start) else { return .literal }
-            return quotedContent(content, quote: s.character(at: start), key: site.key)
+            guard let (content, follow) = quoted(s, from: start, site) else { return .literal }
+            let result = quotedContent(content, quote: s.character(at: start), key: site.key)
+            return follow == .uncertain ? atLeastAmbiguous(result) : result
         }
         guard let (value, end) = unquoted(s, from: start, site), !value.isEmpty else { return .literal }
+        // A spaced comma after an enclosing quote without context: classify, then raise to REVIEW.
+        if end == .uncertain { return atLeastAmbiguous(unquotedValue(value, end: .enclosing, site)) }
         return unquotedValue(value, end: end, site)
+    }
+
+    private static func atLeastAmbiguous(_ value: ValueClass) -> ValueClass {
+        value == .harmless ? .ambiguous : value
     }
 
     private static func quotedContent(_ content: String, quote: unichar, key: String) -> ValueClass {
