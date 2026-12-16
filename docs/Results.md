@@ -8,6 +8,15 @@ It does not establish support across clients or versions.
 
 ## Clipboard recovery · 16 December 2026
 
+The operator confirmed the ordinary fixture pasted without a warning in
+both ChatGPT and Claude on the updated Release. Cancel and Allow once in
+these clients remain unverified.
+
+Two restricted runs trapped at the first private pasteboard write. The
+same optimized binary passed in the desktop session. The revised test
+reports the failed operation and exits 1 in the restricted runner. The
+full Stage A script passed in the desktop session, including native checks.
+
 The approved ordinary fixture had UTF-8, BOM-prefixed external UTF-16 and
 Cocoa RTF with a ligature attribute. Both plain values matched. The old
 code returned REVIEW with replay available for any RTF. The same fixture
@@ -49,8 +58,7 @@ recorded 100 requests and 200 process shortcuts. Driver median/p95 was
 46.06/49.79 ms including acknowledgment, guard request 4.09/7.59 ms.
 One synthetic hold produced a guard hold and 22 seconds with no receiver
 change. Activation changed during observation, so decision timeout remains
-unverified. Physical shortcut, Allow once and Cancel in both clients still
-require separate tests. Stage A checks and both signed configurations passed.
+unverified. Stage A checks and both signed configurations passed.
 
 ## Third independent review of PR #1 · 16 December 2026
 

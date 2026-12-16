@@ -78,45 +78,68 @@ struct ClipboardChecks {
         }
         if failures > 0 { exit(1) }
         print("PASS AppKit RTF equivalents, rich divergence, split secret and opaque formats")
-        if CommandLine.arguments.contains("--native") {
-            let pb = NSPasteboard.withUniqueName()
-            defer { pb.releaseGlobally() }
-            let item = NSPasteboardItem()
-            item.setData(plain, forType:.string)
-            item.setData(Data("<p>\(secret)</p>".utf8), forType:.html)
-            precondition(pb.writeObjects([item]))
-            let old = Scanner.scan(pb.string(forType:.string)!,vault:v)
-            let snap = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
-            let new = await snap.inspect(vault:v,ai:false)
-            precondition(old.verdict == .allow && new?.finding.verdict == .block)
-            pb.clearContents()
-            precondition((try? ClipboardSnapshot.capture(pb,version:snap.stamp.version)) == nil)
-            print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
-            let mixed = NSPasteboardItem()
-            mixed.setData(plain,forType:.string)
-            mixed.setData(Data([1]),forType:.init("org.example.opaque"))
-            precondition(pb.writeObjects([mixed]))
-            let restricted = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
-            let decision = await restricted.inspect(vault:v,ai:false)
-            precondition(decision?.finding.verdict == .review && !restricted.stamp.canReplay)
-            precondition(pb.changeCount == restricted.stamp.version)
-            precondition(!restricted.copyPlain(to:pb,authorized:nil))
-            precondition(!restricted.copyPlain(to:pb,authorized:snap.stamp))
-            let current = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
-            precondition(current.copyPlain(to:pb,authorized:decision?.plainCopy))
-            guard pb.pasteboardItems?.first?.types == [.string] else {
-                print("FAIL incomplete review has no plain copy recovery")
-                exit(1)
-            }
-            let clean = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
-            let checked = await clean.inspect(vault:v,ai:false)
-            precondition(checked?.finding.verdict == .allow && clean.stamp.canReplay)
-            precondition(pb.data(forType:.string) == plain)
-            pb.clearContents()
-            precondition(pb.setString("Changed",forType:.string))
-            precondition(!current.copyPlain(to:pb,authorized:decision?.plainCopy))
-            precondition(pb.string(forType:.string) == "Changed")
-            print("PASS explicit plain copy, clean rescan, stale approval and changed clipboard refusal")
+        guard CommandLine.arguments.contains("--native") else { return }
+        do {
+            try await checkNative(plain:plain, secret:secret, vault:v)
+        } catch let failure as NativeFailure {
+            print("FAIL native clipboard ·", failure.reason)
+            exit(1)
+        } catch {
+            print("FAIL native clipboard · could not capture a stable snapshot")
+            exit(1)
         }
+    }
+
+    private struct NativeFailure: Error {
+        let reason: String
+    }
+
+    @MainActor private static func checkNative(plain: Data, secret: String, vault: Protected) async throws {
+        func require(_ passed: Bool, _ reason: String) throws {
+            if !passed { throw NativeFailure(reason:reason) }
+        }
+
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let item = NSPasteboardItem()
+        try require(item.setData(plain, forType:.string), "could not prepare text fixture")
+        try require(item.setData(Data("<p>\(secret)</p>".utf8), forType:.html), "could not prepare HTML fixture")
+        try require(pb.writeObjects([item]), "private pasteboard write failed. Run sh scripts/check-stage-a.sh in a logged-in macOS GUI session with pasteboard access.")
+        guard let text = pb.string(forType:.string) else {
+            throw NativeFailure(reason:"could not read text fixture")
+        }
+        let old = Scanner.scan(text,vault:vault)
+        let snap = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        let new = await snap.inspect(vault:vault,ai:false)
+        try require(old.verdict == .allow && new?.finding.verdict == .block, "HTML secret was not isolated from plain control")
+        pb.clearContents()
+        do {
+            _ = try ClipboardSnapshot.capture(pb,version:snap.stamp.version)
+            throw NativeFailure(reason:"accepted a stale generation")
+        } catch ClipboardSnapshot.Failure.changed { }
+        print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
+
+        let mixed = NSPasteboardItem()
+        try require(mixed.setData(plain,forType:.string), "could not prepare mixed text")
+        try require(mixed.setData(Data([1]),forType:.init("org.example.opaque")), "could not prepare opaque type")
+        try require(pb.writeObjects([mixed]), "mixed pasteboard write failed")
+        let restricted = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        let decision = await restricted.inspect(vault:vault,ai:false)
+        try require(decision?.finding.verdict == .review && !restricted.stamp.canReplay, "opaque format did not restrict replay")
+        try require(pb.changeCount == restricted.stamp.version, "inspection changed the pasteboard")
+        try require(!restricted.copyPlain(to:pb,authorized:nil), "copy without authorization")
+        try require(!restricted.copyPlain(to:pb,authorized:snap.stamp), "copy with stale authorization")
+        let current = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        try require(current.copyPlain(to:pb,authorized:decision?.plainCopy), "authorized plain copy failed")
+        try require(pb.pasteboardItems?.first?.types == [.string], "unexpected types after plain copy")
+        let clean = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        let checked = await clean.inspect(vault:vault,ai:false)
+        try require(checked?.finding.verdict == .allow && clean.stamp.canReplay, "plain copy did not pass rescan")
+        try require(pb.data(forType:.string) == plain, "plain copy changed the text")
+        pb.clearContents()
+        try require(pb.setString("Changed",forType:.string), "replacement write failed")
+        try require(!current.copyPlain(to:pb,authorized:decision?.plainCopy), "stale copy succeeded")
+        try require(pb.string(forType:.string) == "Changed", "replacement was overwritten")
+        print("PASS explicit plain copy, clean rescan, stale approval and changed clipboard refusal")
     }
 }
