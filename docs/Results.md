@@ -6,6 +6,22 @@ ChatGPT on this Mac. This is manual feedback. The app versions, exact
 fixture, control deliveries and response to each action were not recorded.
 It does not establish support across clients or versions.
 
+## Scanner false positives on 64f593f · 16 December 2026
+
+Branch fix/scanner-false-positives. Only deterministic scanning changed.
+Baseline `sh scripts/check-stage-a.sh` passed, and Debug and Release built
+for both targets with strict codesign verification. A new 148-scenario
+synthetic corpus matched 90 expectations against the original scanner.
+All 68 expected-BLOCK cases were blocked. The mismatches were source
+declarations, environment lookups, placeholders, hex identifiers near
+"auth", "key" or "login", a `disk-…` identifier matched as OpenAI, and
+`user=` treated as Pushover without context. After the change 148/148
+match: 51 BLOCK→ALLOW, 5 REVIEW→ALLOW and 2 BLOCK→REVIEW. No verdict was
+raised. The 125 core assertions and other suites passed unchanged. Debug
+and Release rebuilt and verified. Optimized prose scanning is about 8–9%
+slower, with a 10 KiB median of 1.227 ms against 1.129 ms. See [Detection](Detection.md)
+for rules, limitations and timings. These are synthetic results only.
+
 ## Personal-use follow-up on 32b2525
 
 The menu now distinguishes paused, unavailable, outside selection, unknown
