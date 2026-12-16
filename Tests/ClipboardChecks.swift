@@ -58,7 +58,11 @@ struct ClipboardChecks {
                     #"{\rtf1\ansi safe{\*\unknown data}}"#, #"{\rtf1\ansi safe}tail"#] {
             await check("unsafe or divergent RTF",["public.utf8-plain-text":plain,"public.rtf":Data(raw.utf8)],.review)
         }
-        let hidden = #"{\rtf1\ansi pushover_\b token=\#(String(repeating:"aB3",count:10))}"#
+        let ligature = #"{\rtf1\ansi\CocoaLigature0 SafeEye test}"#
+        await check("Cocoa ligature",["public.rtf":Data(ligature.utf8),
+            "public.utf8-plain-text":Data("SafeEye test".utf8),
+            "public.utf16-external-plain-text":"SafeEye test".data(using:.utf16)!],.allow)
+        let hidden = #"{\rtf1\ansi pushov\b er_to\b0 ken=\#(String(repeating:"aB3",count:10))}"#
         await check("split RTF secret",["public.utf8-plain-text":plain,"public.rtf":Data(hidden.utf8)],.block)
         await check("opaque alongside plain",["public.utf8-plain-text":plain,"org.example.opaque":Data()],.review,replay:false)
         await check("opaque alongside secret",["public.utf8-plain-text":token,"org.example.opaque":Data()],.block,replay:false)
