@@ -101,7 +101,18 @@ boundary. Without it the text stays in the value, and a harmless prefix such as
 
 A quoted value ends at its closing quote on the same line. If there is no
 closing quote, or text is joined to the closing quote (`"$TEST"Secret`,
-`"$X".Secret`), it is a literal. An unquoted value is read for at most 512 UTF-16
+`"$X".Secret`), it is a literal.
+
+A comma right after a closing quote is part of a shell word: `PASSWORD="example",Secret`
+assigns `example,Secret`. The comma separates only with context: code evidence or
+structure (a quoted key, an open `{`/`[`), and a new entry after it, or nothing at all
+after it. So `{"token": "${TOKEN}", "retries": 3}`, `{"password":"example","retries":3}`
+and `connect(password="${PASSWORD}", retries=3)` are harmless. `"$TEST",Secret`,
+`"${TEST}",Secret`, `"example",12345678` and `f(password="${X}",Secret)` are literals.
+A spaced comma without context (`PASSWORD="example", Secret`) is ambiguous (REVIEW).
+The same rule applies after the closing quote of an enclosing string.
+
+An unquoted value is read for at most 512 UTF-16
 units, otherwise it is a literal. It ends at:
 
 - the end of the line or a ` #` comment;
@@ -111,7 +122,7 @@ units, otherwise it is a literal. It ends at:
   `password=nil)Secret`, `password=null]Secret` and `connect(password=nil)Secret`
   are one literal;
 - the closing quote of a string that encloses the key, e.g. `-H "Authorization: …"`,
-  under the same follow rule except `.`;
+  under the same follow rule except `.`, with the comma rule above;
 - `;` or `,` followed only by whitespace, or with code evidence (`,` also after a
   quoted key or inside `{`/`[`) when a new entry follows: a quote, the end of the
   line, a closer, or a name followed by `=` or `:` (up to four words, e.g.
@@ -197,7 +208,7 @@ These are accepted risks. Use Protected Secrets for values without a recognisabl
 
 ## Test methodology
 
-`Tests/FalsePositiveChecks.swift` contains 235 named scenarios. Each has an ID,
+`Tests/FalsePositiveChecks.swift` contains 248 named scenarios. Each has an ID,
 group, expected verdict and rationale. Synthetic values are generated at runtime
 from a fixed seed and fragments such as `"gh" + "p_"`. Failure output names the
 case and both verdicts but never prints input. Protected cases use an in-memory
@@ -214,7 +225,7 @@ verdicts without failing.
 | POS | 26 | Provider tokens, literal assignments, REVIEW positives |
 | MIX | 28 | Harmless and sensitive candidates together, bypass attempts |
 | EDGE | 15 | Empty, CRLF, Unicode, NUL, zero width, long lines, size limit |
-| AUD | 87 | Independent review findings as pairs (two rounds): spaced and unspaced, quoted and unquoted, declarations and prose, placeholders and plausible passwords, provider boundaries, strong and weak entropy context, bearer, registered overrides, mixed inputs, harmless prefixes followed by text after unmatched closers or quotes, and the matching ALLOW controls |
+| AUD | 100 | Independent review findings as pairs (three rounds): spaced and unspaced, quoted and unquoted, declarations and prose, placeholders and plausible passwords, provider boundaries, strong and weak entropy context, bearer, registered overrides, mixed inputs, harmless prefixes followed by text after unmatched closers or quotes, commas joined after closing quotes, and the matching ALLOW controls |
 
 One expectation change is explicit. MIX-23 (`db.password = Correct.Horse`), MIX-24
 (`password = Correct.Horse`) and MIX-28 (`my password = Correct.Horse`) moved from
@@ -226,14 +237,22 @@ lacks code evidence. None of them is ALLOW.
 macOS 27.2.1 arm64, Xcode 27.3, Swift 6.4.4, `-O`. These are synthetic results.
 They are not production accuracy or real-world detection rates.
 
-| Corpus (235) | 64f593f original | 209909c first PR | 8b4612b second round | Current |
-| --- | ---: | ---: | ---: | ---: |
-| Scenarios matching expectation | 135 | 187 | 221 | 235 |
-| Expected-BLOCK cases blocked | 109/109 | 80/109 | 96/109 | 109/109 |
+| Corpus (248) | 64f593f original | 209909c first PR | 8b4612b second round | 8f1a39a third round | Current |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Scenarios matching expectation | 140 | — | — | 242 | 248 |
+| Expected-BLOCK cases blocked | 114/114 | — | — | 109/114 | 114/114 |
+
+Rounds not rerun on the 248-scenario corpus are marked —. On the earlier 235-scenario
+corpus they matched 187 (209909c) and 221 (8b4612b).
 
 Against `8b4612b`, 14 verdicts changed: 13 ALLOW → BLOCK (premature value
 termination and the embedded `sk-proj-` run) and `Bearer syntheticpass for testing`
 ALLOW → REVIEW. No other verdict changed, including all ALLOW controls.
+
+Against `8f1a39a`, 6 verdicts changed: five commas joined after a closing quote
+ALLOW → BLOCK and the spaced comma without context ALLOW → REVIEW. The 7 ALLOW
+controls of that round (JSON, compact JSON, keyword arguments, env reference
+arguments, shell declarations, object literals, trailing comma) are unchanged.
 
 An independent 47-case review harness compared the same three versions.
 Against `64f593f`, the current scanner returns ALLOW for 4 cases that were

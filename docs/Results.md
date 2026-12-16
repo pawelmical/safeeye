@@ -6,6 +6,19 @@ ChatGPT on this Mac. This is manual feedback. The app versions, exact
 fixture, control deliveries and response to each action were not recorded.
 It does not establish support across clients or versions.
 
+## Third independent review of PR #1 · 16 December 2026
+
+A comma after a closing quote was an unconditional boundary, so
+`PASSWORD="example",Secret`, `"$TEST",Secret` and `"${TEST}",Secret` were ALLOW on
+8f1a39a (baseline BLOCK). The comma now separates only with code or structural context
+and a following entry, or with nothing after it. A spaced comma without context is
+REVIEW. 13 AUD scenarios were added: 6 failing reproductions and 7 ALLOW controls. The
+248-scenario corpus matches 140, 242 and 248 expectations for 64f593f, 8f1a39a and the
+current scanner. All 114 expected-BLOCK cases block. Only the 6 intended verdicts
+changed. The 47-case independent harness is unchanged. Stage A passed. Debug and Release
+built and verified for both targets. The prose 10 KiB median is 1.358 ms, the same as
+8f1a39a.
+
 ## Second independent review of PR #1 · 16 December 2026
 
 Seven further BLOCK → ALLOW regressions on 8b4612b were reproduced and fixed.
