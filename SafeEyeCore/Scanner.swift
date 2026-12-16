@@ -161,10 +161,16 @@ enum Scanner {
 
     private static func isLetter(_ byte: UInt8) -> Bool { (65...90).contains(byte) || (97...122).contains(byte) }
 
-    /// Upper case, lower case and a digit: the mix produced by key generators.
+    /// Upper case, lower case and a digit, or a run of 16+ characters between `-`/`_`
+    /// mixing letters and digits: what key generators produce. Hyphenated words such as
+    /// `management-dashboard-v2` are neither.
     private static func generated(_ value: String) -> Bool {
-        value.utf8.contains { (65...90).contains($0) } && value.utf8.contains { (97...122).contains($0) }
-            && value.utf8.contains { (48...57).contains($0) }
+        let bytes = value.utf8
+        if bytes.contains(where: { (65...90).contains($0) }) && bytes.contains(where: { (97...122).contains($0) })
+            && bytes.contains(where: { (48...57).contains($0) }) { return true }
+        return value.split(whereSeparator: { $0 == "-" || $0 == "_" }).contains { run in
+            run.utf8.count >= 16 && run.utf8.contains { isLetter($0) } && run.utf8.contains { (48...57).contains($0) }
+        }
     }
 
     /// Splits letters into camelCase and `_`/`-` words. Identifiers such as

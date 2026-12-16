@@ -73,6 +73,9 @@ enum Assignment {
         let structured: Bool
         /// The key sits inside a string that closes with this quote, e.g. `-H "Authorization: …"`.
         let enclosing: unichar
+        /// Unclosed `(` and `[`/`{` before the key. Only these make a closer a boundary.
+        let openParens: Bool
+        let openBrackets: Bool
     }
 
     private static func isBlank(_ c: unichar) -> Bool { c == 32 || c == 9 }
@@ -84,19 +87,22 @@ enum Assignment {
             if c == 10 || c == 13 { break }
             lineStart -= 1
         }
-        let head = s.substring(with: NSRange(location: lineStart, length: key.location - lineStart))
-        // The statement is the part of the line after the last `;`, `{` or `}`.
-        let statement = head.split(omittingEmptySubsequences: false) { ";{}".contains($0) }.last.map(String.init) ?? head
-        let declared = full(declaration, statement) || full(member, statement)
-        var parens = 0, braces = 0, doubles = 0, singles = 0
-        for c in head.utf16 {
-            switch c {
+        // One backward-free pass over at most 256 UTF-16 units before the key.
+        var parens = 0, braces = 0, doubles = 0, singles = 0, statementStart = lineStart
+        for index in lineStart..<key.location {
+            switch s.character(at: index) {
             case 40: parens += 1; case 41: parens -= 1
-            case 91, 123: braces += 1; case 93, 125: braces -= 1
+            case 91: braces += 1; case 93: braces -= 1
+            case 123: braces += 1; statementStart = index + 1
+            case 125: braces -= 1; statementStart = index + 1
+            case 59: statementStart = index + 1
             case 34: doubles += 1; case 39: singles += 1
             default: break
             }
         }
+        // The statement is the part of the line after the last `;`, `{` or `}`.
+        let statement = s.substring(with: NSRange(location: statementStart, length: key.location - statementStart))
+        let declared = full(declaration, statement) || full(member, statement)
         // An odd quote count means the key is inside a string, unless the key itself is quoted.
         let next = key.location + key.length < s.length ? s.character(at: key.location + key.length) : 0
         let enclosing: unichar = doubles % 2 == 1 && next != 34 ? 34 : singles % 2 == 1 && next != 39 ? 39 : 0
@@ -104,16 +110,55 @@ enum Assignment {
             || (separator.location + 1 < s.length && isBlank(s.character(at: separator.location + 1)))
         return Site(key: s.substring(with: key), colon: s.character(at: separator.location) == 58, spaced: spaced,
                     code: declared || parens > 0, declaredOrMember: declared,
-                    structured: braces > 0 || next == 34 || next == 39, enclosing: enclosing)
+                    structured: braces > 0 || next == 34 || next == 39, enclosing: enclosing,
+                    openParens: parens > 0, openBrackets: braces > 0)
     }
 
     // MARK: Value extent
 
     private enum End { case line, closer, separator, comment, enclosing }
 
-    /// Reads an unquoted value. `;`, `,` and `//` end it only with code evidence or when
-    /// nothing but whitespace follows, so `password=nil;Secret` stays one value.
-    /// ` #` comments and unbalanced closing brackets always end it.
+    /// True at the end of input or line, at whitespace, or at punctuation that cannot
+    /// continue a credential: `,` `;` `)` `]` `}` `.`. Text joined directly to a
+    /// terminator, as in `nil)Secret` or `"$X"Secret`, is not a boundary.
+    private static func boundary(_ s: NSString, at index: Int, afterQuote: Bool = false) -> Bool {
+        // Further closers (`))`, `"]`) are part of the same boundary: look past them.
+        var index = index
+        while index < s.length, [41, 93, 125].contains(s.character(at: index)) { index += 1 }
+        guard index < s.length else { return true }
+        let c = s.character(at: index)
+        // After a quote, `.` is not a boundary: shells concatenate `"$X".suffix`.
+        return [9, 10, 13, 32, 44, 59].contains(c) || (!afterQuote && c == 46)
+    }
+
+    private static func isIdentifier(_ c: unichar) -> Bool {
+        (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c) || c == 95
+    }
+
+    /// After `;` or `,`: optional spaces, then a quote, the end of the line, or the next
+    /// entry such as `name=`, `name:`, `obj.name =` or `let retries =` (up to four words).
+    /// Spaces alone are not enough. Bounded to 128 characters, no regex.
+    private static func startsEntry(_ s: NSString, at index: Int) -> Bool {
+        let limit = min(s.length, index + 128)
+        var i = index
+        while i < limit, isBlank(s.character(at: i)) { i += 1 }
+        guard i < s.length else { return true }
+        // A quote, end of line, or a closer after a trailing comma: `{ password: null, }`.
+        if [10, 13, 34, 39, 41, 93, 125].contains(s.character(at: i)) { return true }
+        for _ in 0..<4 {
+            guard i < limit, isIdentifier(s.character(at: i)), !(48...57).contains(s.character(at: i)) else { return false }
+            while i < limit, isIdentifier(s.character(at: i)) || s.character(at: i) == 46 { i += 1 }
+            while i < limit, isBlank(s.character(at: i)) { i += 1 }
+            if i < limit, [58, 61].contains(s.character(at: i)) { return true }
+        }
+        return false
+    }
+
+    /// Reads an unquoted value. Trailing text is discarded only after a positive
+    /// syntactic boundary: a closer whose opener precedes the key, the enclosing
+    /// string's quote, `;` / `,` (with code evidence or structure) followed by a new
+    /// entry, a `//` comment in code or a ` #` comment. Otherwise the text stays in
+    /// the value, so `password=nil)Secret` and `password=nil;Secret` are one literal.
     private static func unquoted(_ s: NSString, from start: Int, _ site: Site) -> (String, End)? {
         let limit = min(s.length, start + Self.limit)
         var depth = 0, quote: unichar = 0, i = start
@@ -133,14 +178,19 @@ enum Assignment {
             }
             switch c {
             case 10, 13: break scan
-            case _ where site.enclosing != 0 && c == site.enclosing && depth == 0: end = .enclosing; break scan
+            case _ where site.enclosing != 0 && c == site.enclosing && depth == 0:
+                if boundary(s, at: i + 1, afterQuote: true) { end = .enclosing; break scan }
+                i += 1
+                continue
             case 34, 39, 96: quote = c
             case 40, 91, 123: depth += 1
             case 41, 93, 125:
-                if depth == 0 { end = .closer; break scan }
-                depth -= 1
+                if depth > 0 { depth -= 1; break }
+                let opened = c == 41 ? site.openParens : site.openBrackets
+                if opened && boundary(s, at: i + 1) { end = .closer; break scan }
             case 59, 44:
-                if depth == 0 && (site.code || (c == 44 && site.structured) || restBlank(i + 1)) { end = .separator; break scan }
+                if depth == 0 && (restBlank(i + 1)
+                    || ((site.code || (c == 44 && site.structured)) && startsEntry(s, at: i + 1))) { end = .separator; break scan }
             case 47:
                 if depth == 0 && site.code && i + 1 < s.length && s.character(at: i + 1) == 47 { end = .comment; break scan }
             case 35:
@@ -161,7 +211,11 @@ enum Assignment {
             let c = s.character(at: i)
             if c == 92 { i += 2; continue }
             if c == 10 || c == 13 { return nil }
-            if c == quote { return s.substring(with: NSRange(location: start + 1, length: i - start - 1)) }
+            if c == quote {
+                // Text joined to the closing quote belongs to the same value.
+                guard boundary(s, at: i + 1, afterQuote: true) else { return nil }
+                return s.substring(with: NSRange(location: start + 1, length: i - start - 1))
+            }
             i += 1
         }
         return nil
@@ -230,7 +284,8 @@ enum Assignment {
                 return quotedContent(String(inner.dropLast()), quote: first, key: site.key)
             }
             let declared = Site(key: site.key, colon: false, spaced: true, code: true, declaredOrMember: true,
-                                structured: site.structured, enclosing: site.enclosing)
+                                structured: site.structured, enclosing: site.enclosing,
+                                openParens: site.openParens, openBrackets: site.openBrackets)
             return unquotedValue(continuation, end: end, declared)
         }
         if value.caseInsensitiveCompare(site.key) == .orderedSame { return site.declaredOrMember ? .harmless : .literal }
@@ -254,15 +309,11 @@ enum Assignment {
 
     /// `Bearer <value>` outside an Authorization assignment.
     static func bearer(_ match: NSTextCheckingResult, in s: NSString) -> ValueClass {
-        let range = match.range(withName: "value")
-        let value = s.substring(with: range)
-        let end = range.location + range.length
+        let value = s.substring(with: match.range(withName: "value"))
         if let known = placeholderClass(value, quote: 0) { return known }
         guard full(shortWord, value) else { return .literal }
+        // Only a recognised prose term is harmless. A following word is not evidence.
         if proseTerms.contains(value.lowercased()) { return .harmless }
-        // A sentence that continues with another lowercase word is prose.
-        if end + 1 < s.length, isBlank(s.character(at: end)),
-           let next = UnicodeScalar(s.character(at: end + 1)), CharacterSet.lowercaseLetters.contains(next) { return .harmless }
         return .ambiguous
     }
 }
