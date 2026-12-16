@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 final class Warning {
-    enum Choice { case cancel, allow, redact }
+    enum Choice { case cancel, allow, redact, plain }
     private var panel: NSPanel?
     func contains(_ point: CGPoint) -> Bool {
         guard let panel, let screen = NSScreen.screens.first else { return false }
@@ -17,7 +17,8 @@ final class Warning {
         callback?(choice)
     }
 
-    func show(_ finding: Finding, app: String, complete: Bool, completion: @escaping (Choice) -> Void) {
+    func show(_ finding: Finding, app: String, complete: Bool, canCopyPlain: Bool,
+              completion: @escaping (Choice) -> Void) {
         dismiss()
         answer = completion
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 436, height: 260),
@@ -35,11 +36,19 @@ final class Warning {
             Text(finding.verdict == .block ? "Potential API credentials were detected before pasting." : "SafeEye could not confirm that all content is safe.")
             Text("\(finding.category) · \(app)").bold()
             Text(finding.method).foregroundStyle(.secondary)
-            Text(complete ? "Copy replaces the entire clipboard with [REDACTED]." : "Incomplete inspection. Copy plain text and try again.").font(.caption)
+            if canCopyPlain {
+                Text("Copy Plain Text replaces the clipboard with the checked text only. Press ⌘V again to paste.").font(.caption)
+            } else {
+                Text(complete ? "Copy replaces the entire clipboard with [REDACTED]." : "Some formats couldn’t be checked. Copy a plain text selection and retry.").font(.caption)
+            }
             HStack {
                 Button("Cancel paste") { respond(.cancel) }
-                Button("Allow once") { respond(.allow) }.disabled(!complete)
-                Button("Copy redacted text") { respond(.redact) }.disabled(!complete)
+                if complete {
+                    Button("Allow once") { respond(.allow) }
+                    Button("Copy redacted text") { respond(.redact) }
+                } else if canCopyPlain {
+                    Button("Copy Plain Text") { respond(.plain) }
+                }
             }
         }.padding(20))
         window.center()
@@ -61,7 +70,7 @@ final class PasteNotice {
         window = nil
     }
 
-    func show(_ hint: String) {
+    func show(_ hint: String, title heading: String) {
         hide()
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
                 ?? NSScreen.main else { return }
@@ -75,7 +84,7 @@ final class PasteNotice {
         panel.isRestorable = false
         panel.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
         // Keep this borderless panel independent of SwiftUI window size negotiation.
-        let title = NSTextField(labelWithString:"SafeEye · Paste cancelled")
+        let title = NSTextField(labelWithString:heading)
         title.font = .boldSystemFont(ofSize:NSFont.systemFontSize)
         title.frame = NSRect(x:14,y:48,width:342,height:20)
         let message = NSTextField(wrappingLabelWithString:hint)

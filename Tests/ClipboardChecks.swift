@@ -31,7 +31,7 @@ struct ClipboardChecks {
         ]
         for (name,items,result) in cases {
             let got = await ClipboardSnapshot(version:1,items:items).inspect(vault:v,ai:false)
-            if got?.verdict != result { print("FAIL",name, String(describing:got?.verdict)); exit(1) }
+            if got?.finding.verdict != result { print("FAIL",name, String(describing:got?.finding.verdict)); exit(1) }
         }
         let base = ClipboardSnapshot(version:1,items:cases[0].1)
         precondition(base.stamp != ClipboardSnapshot(version:2,items:cases[0].1).stamp)
@@ -42,9 +42,10 @@ struct ClipboardChecks {
         func check(_ name: String, _ formats: [String:Data], _ expected: Verdict, replay: Bool = true) async {
             let snap = ClipboardSnapshot(version:1,items:[formats])
             let result = await snap.inspect(vault:v,ai:false)
-            if result?.verdict != expected || replay != snap.stamp.canReplay {
+            if expected != .review { precondition(result?.plainCopy == nil) }
+            if result?.finding.verdict != expected || replay != snap.stamp.canReplay {
                 failures += 1
-                print("FAIL",name,String(describing:result?.verdict),"replay",snap.stamp.canReplay)
+                print("FAIL",name,String(describing:result?.finding.verdict),"replay",snap.stamp.canReplay)
             }
         }
         for value in ["SafeEye test", "Zażółć 😀\nDrugi wiersz", "let x = { 1 }", secret] {
@@ -66,6 +67,15 @@ struct ClipboardChecks {
         await check("split RTF secret",["public.utf8-plain-text":plain,"public.rtf":Data(hidden.utf8)],.block)
         await check("opaque alongside plain",["public.utf8-plain-text":plain,"org.example.opaque":Data()],.review,replay:false)
         await check("opaque alongside secret",["public.utf8-plain-text":token,"org.example.opaque":Data()],.block,replay:false)
+        for item in [
+            ["public.utf8-plain-text":plain,"org.nspasteboard.ConcealedType":Data()],
+            ["public.utf8-plain-text":Data("password=changeme".utf8),"org.example.extra":Data()],
+            ["public.png":plain],
+            ["public.utf8-plain-text":plain,"public.html":Data(secret.utf8),"org.example.extra":Data()]
+        ] {
+            let result = await ClipboardSnapshot(version:1,items:[item]).inspect(vault:v,ai:false)
+            precondition(result != nil && result?.plainCopy == nil)
+        }
         if failures > 0 { exit(1) }
         print("PASS AppKit RTF equivalents, rich divergence, split secret and opaque formats")
         if CommandLine.arguments.contains("--native") {
@@ -78,10 +88,35 @@ struct ClipboardChecks {
             let old = Scanner.scan(pb.string(forType:.string)!,vault:v)
             let snap = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
             let new = await snap.inspect(vault:v,ai:false)
-            precondition(old.verdict == .allow && new?.verdict == .block)
+            precondition(old.verdict == .allow && new?.finding.verdict == .block)
             pb.clearContents()
             precondition((try? ClipboardSnapshot.capture(pb,version:snap.stamp.version)) == nil)
             print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
+            let mixed = NSPasteboardItem()
+            mixed.setData(plain,forType:.string)
+            mixed.setData(Data([1]),forType:.init("org.example.opaque"))
+            precondition(pb.writeObjects([mixed]))
+            let restricted = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let decision = await restricted.inspect(vault:v,ai:false)
+            precondition(decision?.finding.verdict == .review && !restricted.stamp.canReplay)
+            precondition(pb.changeCount == restricted.stamp.version)
+            precondition(!restricted.copyPlain(to:pb,authorized:nil))
+            precondition(!restricted.copyPlain(to:pb,authorized:snap.stamp))
+            let current = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            precondition(current.copyPlain(to:pb,authorized:decision?.plainCopy))
+            guard pb.pasteboardItems?.first?.types == [.string] else {
+                print("FAIL incomplete review has no plain copy recovery")
+                exit(1)
+            }
+            let clean = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let checked = await clean.inspect(vault:v,ai:false)
+            precondition(checked?.finding.verdict == .allow && clean.stamp.canReplay)
+            precondition(pb.data(forType:.string) == plain)
+            pb.clearContents()
+            precondition(pb.setString("Changed",forType:.string))
+            precondition(!current.copyPlain(to:pb,authorized:decision?.plainCopy))
+            precondition(pb.string(forType:.string) == "Changed")
+            print("PASS explicit plain copy, clean rescan, stale approval and changed clipboard refusal")
         }
     }
 }

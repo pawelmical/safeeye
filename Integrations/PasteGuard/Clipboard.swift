@@ -9,6 +9,11 @@ struct ClipboardSnapshot: Sendable {
         let bytes: Int
         let canReplay: Bool
     }
+    struct Assessment: Sendable {
+        let finding: Finding
+        // Only a stamp crosses the decision UI, never the clipboard text.
+        var plainCopy: Stamp? = nil
+    }
     private static let maximum = 1_048_576
     private static let plain = ["public.utf8-plain-text","public.utf16-plain-text","public.utf16-external-plain-text"]
     private static let rich = ["public.html","public.rtf"]
@@ -16,6 +21,7 @@ struct ClipboardSnapshot: Sendable {
     private let strings: [String]
     private let formatted: [(raw: String, plain: String?)]
     private let problem: String?
+    private let plainCopyText: String?
 
     @MainActor static func capture(_ board: NSPasteboard, version: Int) throws -> Self {
         guard board.changeCount == version else { throw Failure.changed }
@@ -56,6 +62,7 @@ struct ClipboardSnapshot: Sendable {
         var size = 0
         var complete = !items.isEmpty && items.count <= 16
         var combined = [String]()
+        var copy: String?
         for item in items.prefix(16) {
             guard (1...16).contains(item.count) else { complete = false; continue }
             append(Data([UInt8(item.count)]))
@@ -101,7 +108,19 @@ struct ClipboardSnapshot: Sendable {
                 }
             }
             if let rtfValue { rtf.append((rtfValue,plainValue)) }
-            if let plainValue { combined.append(plainValue) }
+            if let plainValue {
+                combined.append(plainValue)
+                // Never strip password-manager or clipboard privacy markers.
+                if items.count == 1, !plainValue.isEmpty,
+                   item["public.utf8-plain-text"] == Data(plainValue.utf8),
+                   !item.keys.contains(where: {
+                       let name = $0.lowercased()
+                       return name.hasPrefix("org.nspasteboard.") || name.contains("concealed")
+                           || name.contains("transient") || name.contains("password")
+                   }) {
+                    copy = plainValue
+                }
+            }
         }
         if combined.count > 1 {
             texts.append(combined.joined(separator:"\n"))
@@ -109,12 +128,20 @@ struct ClipboardSnapshot: Sendable {
         }
         if !complete || texts.isEmpty { issue = issue ?? "Incomplete scan" }
         strings = texts
+        plainCopyText = copy
         formatted = rtf
         problem = issue
         stamp = Stamp(version:version,digest:Data(hash.finalize()),bytes:size,canReplay:complete && !texts.isEmpty)
     }
 
-    func inspect(vault: Protected, ai: Bool) async -> Finding? {
+    @MainActor func copyPlain(to board: NSPasteboard, authorized: Stamp?) -> Bool {
+        guard authorized == stamp, !stamp.canReplay, let plainCopyText,
+              board.changeCount == stamp.version else { return false }
+        let generation = board.clearContents()
+        return board.changeCount == generation && board.setString(plainCopyText,forType:.string)
+    }
+
+    func inspect(vault: Protected, ai: Bool) async -> Assessment? {
         var pending: Finding?
         var issue = problem
         var candidates = strings
@@ -132,16 +159,20 @@ struct ClipboardSnapshot: Sendable {
         for text in candidates {
             guard !Task.isCancelled else { return nil }
             let finding = Scanner.scan(text,vault:vault)
-            if finding.verdict == .block { return finding }
+            if finding.verdict == .block { return Assessment(finding:finding) }
             if finding.verdict == .review { pending = pending ?? finding }
         }
         guard !Task.isCancelled else { return nil }
         if let pending {
             let result = await Intelligence.refine(pending,enabled:ai)
-            if result.verdict == .block || issue == nil { return result }
+            if result.verdict == .block || issue == nil { return Assessment(finding:result) }
         }
-        if let issue { return Finding(verdict:.review,category:issue,method:"Clipboard inspection") }
-        return Finding(verdict:.allow,category:"Plain text",method:"Local scan")
+        if let issue {
+            let eligible = !stamp.canReplay && plainCopyText != nil && pending == nil
+            return Assessment(finding:Finding(verdict:.review,category:issue,method:"Clipboard inspection"),
+                              plainCopy:eligible ? stamp : nil)
+        }
+        return Assessment(finding:Finding(verdict:.allow,category:"Plain text",method:"Local scan"))
     }
 }
 

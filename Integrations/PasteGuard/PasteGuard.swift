@@ -40,6 +40,8 @@ final class PasteGuard: ObservableObject {
             hint = "The destination changed. Check the text field and press ⌘V again."
         case "Incomplete scan · paste cancelled":
             hint = "Copy a smaller selection as plain text and try again."
+        case "Plain text copied":
+            hint = "Formatting removed. Press ⌘V again to check and paste the text."
         case "Clipboard changed · paste cancelled":
             hint = "The clipboard changed. Check what you copied before retrying."
         case "Paste cancelled · timeout":
@@ -50,7 +52,7 @@ final class PasteGuard: ObservableObject {
         Task { [weak self] in
             guard let self, self.active, self.policy.pending == nil,
                   self.watch.epoch == generation, self.lastAction == text else { return }
-            self.notice.show(hint)
+            self.notice.show(hint, title: text == "Plain text copied" ? "SafeEye · Plain text copied" : "SafeEye · Paste cancelled")
         }
     }
     private var monitor: Timer?
@@ -424,12 +426,13 @@ final class PasteGuard: ObservableObject {
         guard !Task.isCancelled, policy.pending == id, ContinuousClock.now < policy.deadline else { return }
         let analysis = Task.detached { await snapshot.inspect(vault:vault,ai:useAI) }
         let result = await withTaskCancellationHandler { await analysis.value } onCancel: { analysis.cancel() }
-        guard policy.pending == id, !Task.isCancelled, let finding = result else { return }
+        guard policy.pending == id, !Task.isCancelled, let assessment = result else { return }
+        let finding = assessment.finding
         refreshDay()
         scanned += 1
         let stamp = snapshot.stamp
         let finish: (Warning.Choice) -> Void = { [weak self] choice in
-            self?.finish(choice,target,stamp,id,start)
+            self?.finish(choice,target,stamp,id,start,plainCopy:assessment.plainCopy)
         }
         guard NSPasteboard.general.changeCount == version else { abort("Clipboard changed · paste cancelled"); return }
         if finding.verdict == .allow { finish(.allow); return }
@@ -439,17 +442,19 @@ final class PasteGuard: ObservableObject {
         outcome.hold(finding)
         report("Paste held · " + finding.category)
         expire(id)
-        warning.show(finding,app:target.app.localizedName ?? target.bundle,complete:stamp.canReplay,completion:finish)
+        warning.show(finding,app:target.app.localizedName ?? target.bundle,complete:stamp.canReplay,
+                     canCopyPlain:assessment.plainCopy != nil,completion:finish)
     }
 
     private func finish(_ choice: Warning.Choice, _ target: DestinationSnapshot, _ stamp: ClipboardSnapshot.Stamp,
-                        _ id: UInt64, _ start: UInt64) {
+                        _ id: UInt64, _ start: UInt64, plainCopy: ClipboardSnapshot.Stamp?) {
         guard policy.pending == id else { return }
-        guard choice != .cancel, stamp.canReplay, policy.advance(id,.validating,epoch:watch.epoch) else {
+        let permitted = choice == .plain ? plainCopy == stamp : stamp.canReplay
+        guard choice != .cancel, permitted, policy.advance(id,.validating,epoch:watch.epoch) else {
             abort("Paste cancelled"); return
         }
         let board = NSPasteboard.general
-        guard (try? ClipboardSnapshot.capture(board,version:stamp.version).stamp) == stamp else {
+        guard let current = try? ClipboardSnapshot.capture(board,version:stamp.version), current.stamp == stamp else {
             abort("Clipboard changed · paste cancelled"); return
         }
         let checking = DispatchTime.now().uptimeNanoseconds
@@ -466,10 +471,14 @@ final class PasteGuard: ObservableObject {
         }
         measure("validation",checking)
         guard board.changeCount == stamp.version else { abort("Clipboard changed · paste cancelled"); return }
-        if choice == .redact {
+        if choice == .plain || choice == .redact {
             guard policy.advance(id,.finished,epoch:watch.epoch) else { abort("Paste cancelled"); return }
             expiry?.cancel()
             account(released:false)
+            if choice == .plain {
+                feedback(current.copyPlain(to:board,authorized:plainCopy) ? "Plain text copied" : "Copy failed")
+                return
+            }
             let generation = board.clearContents()
             feedback(board.changeCount == generation && board.setString("[REDACTED]",forType:.string)
                    ? "Redacted copy ready" : "Copy failed")
