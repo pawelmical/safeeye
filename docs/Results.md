@@ -6,6 +6,20 @@ ChatGPT on this Mac. This is manual feedback. The app versions, exact
 fixture, control deliveries and response to each action were not recorded.
 It does not establish support across clients or versions.
 
+## Second independent review of PR #1 · 16 December 2026
+
+Seven further BLOCK → ALLOW regressions on 8b4612b were reproduced and fixed.
+A harmless prefix followed by text after an unmatched `)`, `]`, `}` or a closing quote
+no longer hides that text. `Bearer syntheticpass for testing` is REVIEW. A
+distinctive `sk-proj-` prefix with a long letter-digit run blocks after letters. The
+value extent now needs positive evidence of a syntactic boundary. 24 AUD scenarios
+were added: 14 reproduce regressions, 10 are ALLOW controls. The 235-scenario corpus
+matches 135, 187, 221 and 235 expectations for 64f593f, 209909c, 8b4612b
+and the current scanner. All 109 expected-BLOCK cases block. Only the 14 intended
+verdicts changed against 8b4612b. The 47-case independent harness is unchanged. Stage A
+passed. Debug and Release built and verified for both targets. The prose 10 KiB median
+is 1.333 ms, the same as 8b4612b. See [Detection](Detection.md).
+
 ## Independent security review of PR #1 · 16 December 2026
 
 A 47-case independent harness reproduced exactly against 64f593f and 209909c.

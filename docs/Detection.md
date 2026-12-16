@@ -34,9 +34,10 @@ explicit Pushover keys. Provider rules never check for placeholders.
   percent-encoded separators such as `%20` or `%3D` are accepted. Words such as
   `disk-usage-…` and `risk-…` do not match.
 - Distinctive prefixes (`sk-ant-`, `sk-proj-`, `sk-svcacct-`, `sk-admin-`)
-  also match right after letters when the value mixes upper case, lower case and
-  digits, as generated keys do. `abcsk-proj-<key>` blocks.
-  `task-proj-management-dashboard-v2` does not.
+  also match right after letters when the value looks generated: it mixes upper
+  case, lower case and digits, or contains a run of at least 16 characters between
+  `-`/`_` that mixes letters and digits. `abcsk-proj-<key>` and
+  `abcsk-proj-ab3ab3…` block. `task-proj-management-dashboard-v2` does not.
 - Input is not decoded or normalised.
 
 ## Assignment rules
@@ -94,15 +95,29 @@ Whitespace around `=` is not code evidence.
 
 ### Value extent
 
+Trailing text is discarded only after positive evidence of a syntactic
+boundary. Without it the text stays in the value, and a harmless prefix such as
+`nil`, `example` or `"$TEST"` cannot hide it.
+
 A quoted value ends at its closing quote on the same line. If there is no
-closing quote it is a literal. An unquoted value is read for at most 512 UTF-16
+closing quote, or text is joined to the closing quote (`"$TEST"Secret`,
+`"$X".Secret`), it is a literal. An unquoted value is read for at most 512 UTF-16
 units, otherwise it is a literal. It ends at:
 
-- the end of the line, a ` #` comment or an unbalanced closing bracket;
-- the closing quote of a string that encloses the key, e.g. `-H "Authorization: …"`;
-- `;`, `,` or `//`, but only with code evidence, or when only whitespace follows,
-  or (for `,`) after a quoted key or inside `{`/`[`. So `password=nil;Secret`,
-  `password=null,Secret` and `password=nil//Secret` are each read as one literal.
+- the end of the line or a ` #` comment;
+- a `)`, `]` or `}` whose opener precedes the key on the same line, followed by
+  the end of input, whitespace, `,`, `;`, `.` or further closers.
+  `connect(password=nil)` and `{"password": null}` end there.
+  `password=nil)Secret`, `password=null]Secret` and `connect(password=nil)Secret`
+  are one literal;
+- the closing quote of a string that encloses the key, e.g. `-H "Authorization: …"`,
+  under the same follow rule except `.`;
+- `;` or `,` followed only by whitespace, or with code evidence (`,` also after a
+  quoted key or inside `{`/`[`) when a new entry follows: a quote, the end of the
+  line, a closer, or a name followed by `=` or `:` (up to four words, e.g.
+  `let retries =`). `{"password": null, Secret}` and `password=nil;Secret` are
+  each one literal;
+- `//` with code evidence.
 
 A comment or later text never suppresses another match. All rules and the entropy
 pass still check it.
@@ -111,10 +126,10 @@ pass still check it.
 
 `Bearer <value>` outside an Authorization assignment:
 
-- harmless for a placeholder (`Bearer example`) or prose: a word such as
-  "token", "authentication" or "scheme", or a sentence that continues with
-  another lowercase word;
-- ambiguous for any other 1–15 letter word (`Bearer syntheticpass`);
+- harmless for a placeholder (`Bearer example`) or a prose term such as
+  "token", "tokens", "authentication" or "scheme";
+- ambiguous for any other 1–15 letter word, including inside a sentence
+  (`Bearer syntheticpass`, `Bearer syntheticpass for testing`);
 - a literal otherwise.
 
 `Authorization: Bearer syntheticpass` is still a literal through the assignment rule.
@@ -155,7 +170,7 @@ Entropy never produces BLOCK.
 - Python or INI-like `password = vault.read()` without code evidence or a mirrored
   name is REVIEW. TypeScript class fields with only `private` are REVIEW.
 - YAML `password: String` is REVIEW. `changeme` and single-quoted variables are REVIEW.
-- A short `Bearer word` outside prose is REVIEW.
+- A short `Bearer word` is REVIEW unless the word is a prose term, also inside sentences.
 - `{{ … }}` placeholders with digits, "Authorization: Bearer tokens are…", and
   OpenAPI `token:` followed by a nested key still block.
 
@@ -169,12 +184,11 @@ These are accepted risks. Use Protected Secrets for values without a recognisabl
   is allowed.
 - Booleans, null and full env-lookup expressions are allowed in any file type,
   e.g. `password=true`, `password=process.env.X`.
-- With code evidence, text after `;` or `,` is not part of the value, e.g.
-  `let password = nil;Secret`. Text after the closing quote of an enclosing
-  string is not part of the value. Other rules still check that text.
+- After a positive boundary, later text is not part of the value, e.g.
+  `connect(password=nil), Secret` or `let password = nil; retries = Secret`.
+  Other rules and the entropy pass still check that text.
 - Letter-only values in a single case near hint words are not reviewed.
 - Hex values with only a weak hint (auth, key, login) are not reviewed.
-- Bearer prose: a short word followed by another lowercase word is allowed.
 - A `user=` Pushover user key without context is REVIEW, not BLOCK.
 - Unchanged from before: Unicode look-alike separators, zero-width characters
   in key names, escaped or encoded values, `SECRET_KEY=` (no matching key
@@ -183,7 +197,7 @@ These are accepted risks. Use Protected Secrets for values without a recognisabl
 
 ## Test methodology
 
-`Tests/FalsePositiveChecks.swift` contains 211 named scenarios. Each has an ID,
+`Tests/FalsePositiveChecks.swift` contains 235 named scenarios. Each has an ID,
 group, expected verdict and rationale. Synthetic values are generated at runtime
 from a fixed seed and fragments such as `"gh" + "p_"`. Failure output names the
 case and both verdicts but never prints input. Protected cases use an in-memory
@@ -200,7 +214,7 @@ verdicts without failing.
 | POS | 26 | Provider tokens, literal assignments, REVIEW positives |
 | MIX | 28 | Harmless and sensitive candidates together, bypass attempts |
 | EDGE | 15 | Empty, CRLF, Unicode, NUL, zero width, long lines, size limit |
-| AUD | 63 | Independent review findings as pairs: spaced and unspaced, quoted and unquoted, declarations and prose, placeholders and plausible passwords, provider boundaries, strong and weak entropy context, bearer, registered overrides, mixed inputs |
+| AUD | 87 | Independent review findings as pairs (two rounds): spaced and unspaced, quoted and unquoted, declarations and prose, placeholders and plausible passwords, provider boundaries, strong and weak entropy context, bearer, registered overrides, mixed inputs, harmless prefixes followed by text after unmatched closers or quotes, and the matching ALLOW controls |
 
 One expectation change is explicit. MIX-23 (`db.password = Correct.Horse`), MIX-24
 (`password = Correct.Horse`) and MIX-28 (`my password = Correct.Horse`) moved from
@@ -212,16 +226,21 @@ lacks code evidence. None of them is ALLOW.
 macOS 27.2.1 arm64, Xcode 27.3, Swift 6.4.4, `-O`. These are synthetic results.
 They are not production accuracy or real-world detection rates.
 
-| Corpus (211) | 64f593f original | 209909c first PR | Current |
-| --- | ---: | ---: | ---: |
-| Scenarios matching expectation | 122 | 176 | 211 |
-| Expected-BLOCK cases blocked | 96/96 | 78/96 | 96/96 |
+| Corpus (235) | 64f593f original | 209909c first PR | 8b4612b second round | Current |
+| --- | ---: | ---: | ---: | ---: |
+| Scenarios matching expectation | 135 | 187 | 221 | 235 |
+| Expected-BLOCK cases blocked | 109/109 | 80/109 | 96/109 | 109/109 |
+
+Against `8b4612b`, 14 verdicts changed: 13 ALLOW → BLOCK (premature value
+termination and the embedded `sk-proj-` run) and `Bearer syntheticpass for testing`
+ALLOW → REVIEW. No other verdict changed, including all ALLOW controls.
 
 An independent 47-case review harness compared the same three versions.
 Against `64f593f`, the current scanner returns ALLOW for 4 cases that were
 BLOCK or REVIEW: `password=true`, `password=process.env.SYNTHETIC`,
 `let token: String` and a UUID after "login". It returns REVIEW instead of BLOCK
 for 10 cases: 9 ambiguous values and the Pushover `user=` parameter. All other cases are identical to `64f593f`.
+The third round left all 47 independent verdicts unchanged.
 
 Scan time in ms, two alternating rounds of all three binaries, second-round
 median and p95. 50 samples after 5 warmups, 15 samples at 1000 KiB. "Source" is
