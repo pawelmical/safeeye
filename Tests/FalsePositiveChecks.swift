@@ -210,14 +210,14 @@ struct FalsePositiveChecks {
 
         add("MIX-21-dollar-mixed-case", "MIX", .block, "password=$Summer2024", "mixed-case value after $ is not an env variable")
         add("MIX-22-angle-with-digits", "MIX", .block, "password=<Summer2024>", "angle brackets around a value with digits")
-        add("MIX-23-properties-dotted", "MIX", .block, "db.password = Correct.Horse", "properties value that looks like a member")
-        add("MIX-24-ini-dotted", "MIX", .block, "password = Correct.Horse", "INI value that looks like a reference")
+        add("MIX-23-properties-dotted", "MIX", .review, "db.password = Correct.Horse", "spaced reference without code evidence is ambiguous (was BLOCK before independent review)")
+        add("MIX-24-ini-dotted", "MIX", .review, "password = Correct.Horse", "spaced reference without code evidence is ambiguous (was BLOCK before independent review)")
         add("MIX-25-properties-same-word", "MIX", .block, "db.password = password", "properties literal equal to the key")
         add("MIX-26-long-mask", "MIX", .block, "api_key=" + String(repeating: "x", count: 40), "long run is not treated as a short mask")
 
         add("MIX-27-template-with-digits", "MIX", .block, "password={{Summer2024}}", "braces around a value with digits")
 
-        add("MIX-28-prose-my-dotted", "MIX", .block, "my password = Correct.Horse", "prose 'my' is not a declaration")
+        add("MIX-28-prose-my-dotted", "MIX", .review, "my password = Correct.Horse", "prose is not a declaration; never ALLOW (was BLOCK before independent review)")
 
         // MARK: AUD · independent security review findings (paired comparisons)
         let audKey = g.mixed(30)
@@ -289,6 +289,8 @@ struct FalsePositiveChecks {
         add("AUD-59-review-then-literal", "AUD", .block, "password = Winter(Summer)\npassword=Winter(Summer)", "ambiguous assignment does not hide a literal")
         add("AUD-60-declaration-then-passphrase", "AUD", .block, "let password = getPassword()\npassword=\"your-private-passphrase\"", "harmless declaration then literal")
         add("AUD-61-type-then-ambiguous", "AUD", .review, "let token: String\npassword = app.Synthetic123", "harmless declaration then ambiguous value")
+        add("AUD-62-json-null-then-key", "AUD", .allow, "{\"password\": null, \"retries\": 3}", "comma separates JSON entries after a quoted key")
+        add("AUD-63-json-null-then-literal", "AUD", .block, "{\"password\": null, \"token\": \"Synthetic987\"}", "null entry does not hide the next literal")
 
         // MARK: EDGE · Unicode, multiline, boundaries and malformed input
         add("EDGE-01-empty", "EDGE", .allow, "", "empty input")
