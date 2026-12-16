@@ -39,8 +39,10 @@ enum Scanner {
     private static let rules: [(String, Kind, NSRegularExpression)] = ([
         ("Private key", .literal, #"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"#),
         ("GitHub", .literal, #"(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})"#),
-        ("Anthropic", .literal, #"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}"#),
-        ("OpenAI", .literal, #"(?<![A-Za-z0-9])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"#),
+        ("Anthropic", .literal, skBoundary + #"sk-ant-[A-Za-z0-9_-]{20,}"#),
+        ("Anthropic", .embedded, #"(?<=[A-Za-z])sk-ant-(?<value>[A-Za-z0-9_-]{20,})"#),
+        ("OpenAI", .literal, skBoundary + #"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}"#),
+        ("OpenAI", .embedded, #"(?<=[A-Za-z])sk-(?:proj|svcacct|admin)-(?<value>[A-Za-z0-9_-]{20,})"#),
         ("AWS", .literal, #"(?:AKIA|ASIA)[A-Z0-9]{16}"#),
         ("Stripe", .literal, #"(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}"#),
         ("JWT", .literal, #"eyJ[\w-]{5,}\.[\w-]{4,}\.[\w-]{4,}"#),
