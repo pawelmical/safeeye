@@ -6,6 +6,60 @@ ChatGPT on this Mac. This is manual feedback. The app versions, exact
 fixture, control deliveries and response to each action were not recorded.
 It does not establish support across clients or versions.
 
+## Clipboard recovery · 16 December 2026
+
+The operator confirmed the ordinary fixture pasted without a warning in
+both ChatGPT and Claude on the updated Release. Cancel and Allow once in
+these clients remain unverified.
+
+Two restricted runs trapped at the first private pasteboard write. The
+same optimized binary passed in the desktop session. The revised test
+reports the failed operation and exits 1 in the restricted runner. The
+full Stage A script passed in the desktop session, including native checks.
+
+The approved ordinary fixture had UTF-8, BOM-prefixed external UTF-16 and
+Cocoa RTF with a ligature attribute. Both plain values matched. The old
+code returned REVIEW with replay available for any RTF. The same fixture
+returned ALLOW after the fix. This example did not reproduce the disabled
+replay button. An unknown extra type on a private pasteboard reproduced
+that separate failure mode.
+
+On 950bfa8, Stage A checks passed, including 248 scanner cases, the
+existing 19 clipboard cases and new tests for Cocoa-generated RTF, Unicode,
+divergent and malformed formats, hidden fields, a split credential, privacy
+markers, explicit plain copy, a second scan and stale clipboard rejection.
+The private pasteboard test preserved the replacement text when a stale
+copy was attempted. Debug and Release built and passed strict signature
+checks for both targets. The 100-delivery run below predates these changes.
+
+## Destination recovery · 16 December 2026
+
+On macOS 27.2.1 arm64, signed probes could attach AX observers to both
+clients but initially received AXError.noValue for the focused UI element.
+Both later exposed AXTextArea with a matching window. The probes requested
+manual Electron accessibility in Claude. ChatGPT rejected a separate
+AXEnhancedUserInterface request. That request is absent from the product.
+The exact trigger for the original missing field remains unconfirmed.
+
+Two regressions were reproduced in isolation. One temporary missing sample
+left the old watch empty after a single attempt. A failed verification
+left an obsolete cached field available on the following shortcut.
+Both checks now pass, including reset, supersession and reentrant invalidation.
+
+On ceb57c2, a temporary signed diagnostic switched between Claude 19.9903.1
+and ChatGPT 26.1212.21740 twice each. All 20 checks matched the cached
+window and field (0.1, 0.5, 1.2, 2.4 and 4.4 seconds after activation).
+These were warmed processes. No client delivery or cold-start result is
+inferred from focus checks.
+
+The separate signed Debug receiver confirmed 100/100 directed ordinary
+edits, zero unexpected edits, duplicates, secrets or timeouts. Guard metrics
+recorded 100 requests and 200 process shortcuts. Driver median/p95 was
+46.06/49.79 ms including acknowledgment, guard request 4.09/7.59 ms.
+One synthetic hold produced a guard hold and 22 seconds with no receiver
+change. Activation changed during observation, so decision timeout remains
+unverified. Stage A checks and both signed configurations passed.
+
 ## Third independent review of PR #1 · 16 December 2026
 
 A comma after a closing quote was an unconditional boundary, so

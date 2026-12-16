@@ -11,6 +11,9 @@ written to disk or logs. Swift strings do not guarantee secure erasure.
 SafeEye cannot control OS paging, crash capture, target app behavior, other
 clipboard utilities or Universal Clipboard. The original clipboard persists
 after blocking. Copy redacted text overwrites it with a single placeholder.
+Copy Plain Text explicitly replaces the clipboard with the checked text only.
+This can make it available to other clipboard utilities. SafeEye suppresses
+this option for recognized privacy markers. It cannot recognize every custom marker.
 
 Settings include selected bundle IDs, pause state, AI preference and a flag
 indicating registered secrets. The device-local Keychain item contains a
@@ -27,5 +30,10 @@ and shows counters in two native windows. The separate Debug driver reads the
 receiver status label and clipboard version. Debug --metrics writes fixed
 operational messages and timing summaries to stdout. Only enable it for tests.
 AX observers examine foreground focus identity and roles in selected apps.
+If the field is unavailable and the app reports its manual accessibility
+flag as disabled, SafeEye can request that the foreground process expose
+its accessibility tree using [AXManualAccessibility](https://www.electronjs.org/docs/latest/tutorial/accessibility).
+This can increase the client's resource use. It does not grant system access.
+SafeEye does not turn off accessibility features other clients may rely on.
 SafeEye does not query text values or titles there. The test driver alone
 checks its own receiver window title. Transient SHA-256 digests stay in memory.

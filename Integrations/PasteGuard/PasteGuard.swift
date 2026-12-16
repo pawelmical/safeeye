@@ -35,9 +35,13 @@ final class PasteGuard: ObservableObject {
         let hint: String
         switch text {
         case "Unable to verify destination":
-            hint = "Click the text field and retry ⌘V. Some apps don’t expose an editable field."
+            hint = "SafeEye couldn’t confirm the text field. Click it and press ⌘V again."
+        case "Paste cancelled · focus changed":
+            hint = "The destination changed. Check the text field and press ⌘V again."
         case "Incomplete scan · paste cancelled":
             hint = "Copy a smaller selection as plain text and try again."
+        case "Plain text copied":
+            hint = "Formatting removed. Press ⌘V again to check and paste the text."
         case "Clipboard changed · paste cancelled":
             hint = "The clipboard changed. Check what you copied before retrying."
         case "Paste cancelled · timeout":
@@ -48,7 +52,7 @@ final class PasteGuard: ObservableObject {
         Task { [weak self] in
             guard let self, self.active, self.policy.pending == nil,
                   self.watch.epoch == generation, self.lastAction == text else { return }
-            self.notice.show(hint)
+            self.notice.show(hint, title: text == "Plain text copied" ? "SafeEye · Plain text copied" : "SafeEye · Paste cancelled")
         }
     }
     private var monitor: Timer?
@@ -347,6 +351,12 @@ final class PasteGuard: ObservableObject {
             if policy.pending != nil && (type == .keyDown || !warning.contains(event.location)) {
                 abort("Paste cancelled · other input")
             }
+            // Some editors never send a focus notification after a click.
+            // Defer all AX work until the mouse event reaches the app.
+            if type == .leftMouseDown, policy.pending == nil, let app = watch.app,
+               app.isActive, !warning.contains(event.location) {
+                watch.changed(afterClick:true)
+            }
             return false
         }
         let start = DispatchTime.now().uptimeNanoseconds
@@ -376,9 +386,12 @@ final class PasteGuard: ObservableObject {
             return false
         }
         guard ready, let before = watch.snapshot, before.app == app, before.current else {
+            let generation = watch.epoch
             Task {
-                guard NSWorkspace.shared.frontmostApplication == app else { return }
-                if watch.app == app { watch.changed() } else { attach() }
+                guard active, enabled, watch.epoch == generation, policy.pending == nil,
+                      NSWorkspace.shared.frontmostApplication == app else { return }
+                if watch.app != app || !ready { attach() }
+                else if watch.snapshot == nil { watch.changed() }
                 feedback("Unable to verify destination")
             }
             return true
@@ -394,7 +407,7 @@ final class PasteGuard: ObservableObject {
     private func verify(_ target: DestinationSnapshot) -> Bool {
         let start = DispatchTime.now().uptimeNanoseconds
         defer { measure("destination",start) }
-        return ready && authorized && target.matches(watch.epoch) && target.epoch == watch.epoch
+        return ready && authorized && watch.confirm(target)
     }
 
     private func inspect(_ target: DestinationSnapshot, _ version: Int, _ id: UInt64, _ start: UInt64) async {
@@ -413,12 +426,13 @@ final class PasteGuard: ObservableObject {
         guard !Task.isCancelled, policy.pending == id, ContinuousClock.now < policy.deadline else { return }
         let analysis = Task.detached { await snapshot.inspect(vault:vault,ai:useAI) }
         let result = await withTaskCancellationHandler { await analysis.value } onCancel: { analysis.cancel() }
-        guard policy.pending == id, !Task.isCancelled, let finding = result else { return }
+        guard policy.pending == id, !Task.isCancelled, let assessment = result else { return }
+        let finding = assessment.finding
         refreshDay()
         scanned += 1
         let stamp = snapshot.stamp
         let finish: (Warning.Choice) -> Void = { [weak self] choice in
-            self?.finish(choice,target,stamp,id,start)
+            self?.finish(choice,target,stamp,id,start,plainCopy:assessment.plainCopy)
         }
         guard NSPasteboard.general.changeCount == version else { abort("Clipboard changed · paste cancelled"); return }
         if finding.verdict == .allow { finish(.allow); return }
@@ -428,32 +442,43 @@ final class PasteGuard: ObservableObject {
         outcome.hold(finding)
         report("Paste held · " + finding.category)
         expire(id)
-        warning.show(finding,app:target.app.localizedName ?? target.bundle,complete:stamp.canReplay,completion:finish)
+        warning.show(finding,app:target.app.localizedName ?? target.bundle,complete:stamp.canReplay,
+                     canCopyPlain:assessment.plainCopy != nil,completion:finish)
     }
 
     private func finish(_ choice: Warning.Choice, _ target: DestinationSnapshot, _ stamp: ClipboardSnapshot.Stamp,
-                        _ id: UInt64, _ start: UInt64) {
+                        _ id: UInt64, _ start: UInt64, plainCopy: ClipboardSnapshot.Stamp?) {
         guard policy.pending == id else { return }
-        guard choice != .cancel, stamp.canReplay, policy.advance(id,.validating,epoch:watch.epoch) else {
+        let permitted = choice == .plain ? plainCopy == stamp : stamp.canReplay
+        guard choice != .cancel, permitted, policy.advance(id,.validating,epoch:watch.epoch) else {
             abort("Paste cancelled"); return
         }
         let board = NSPasteboard.general
-        guard (try? ClipboardSnapshot.capture(board,version:stamp.version).stamp) == stamp else {
+        guard let current = try? ClipboardSnapshot.capture(board,version:stamp.version), current.stamp == stamp else {
             abort("Clipboard changed · paste cancelled"); return
         }
         let checking = DispatchTime.now().uptimeNanoseconds
-        guard let fresh = DestinationSnapshot.sample(target.app,epoch:watch.epoch),
-              policy.valid(id,sameProcess:target.current && fresh.pid == target.pid,
+        let fresh = DestinationSnapshot.sample(target.app,epoch:watch.epoch)
+        guard policy.pending == id, target.epoch == watch.epoch else { return }
+        guard let fresh, policy.valid(id,sameProcess:target.current && fresh.pid == target.pid,
                            sameWindow:CFEqual(target.window,fresh.window),
                            sameFocus:CFEqual(target.field,fresh.field) && target.epoch == watch.epoch,
                            sameClipboard:board.changeCount == stamp.version,trusted:authorized,tapEnabled:ready)
-        else { abort("Unable to verify destination"); return }
+        else {
+            if board.changeCount != stamp.version { abort("Clipboard changed · paste cancelled"); return }
+            watch.changed()
+            return
+        }
         measure("validation",checking)
         guard board.changeCount == stamp.version else { abort("Clipboard changed · paste cancelled"); return }
-        if choice == .redact {
+        if choice == .plain || choice == .redact {
             guard policy.advance(id,.finished,epoch:watch.epoch) else { abort("Paste cancelled"); return }
             expiry?.cancel()
             account(released:false)
+            if choice == .plain {
+                feedback(current.copyPlain(to:board,authorized:plainCopy) ? "Plain text copied" : "Copy failed")
+                return
+            }
             let generation = board.clearContents()
             feedback(board.changeCount == generation && board.setString("[REDACTED]",forType:.string)
                    ? "Redacted copy ready" : "Copy failed")

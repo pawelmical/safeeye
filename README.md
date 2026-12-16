@@ -40,6 +40,9 @@ your Mac. See the [test record](docs/Results.md) for failed attempts and limitat
 - Optional Apple on-device classification of ambiguous cases. Off by default.
 - Cancel paste, Allow once or Copy redacted text. Copy replaces the entire
   clipboard with `[REDACTED]` and does not paste it.
+- If extra formats prevent a complete check, **Copy Plain Text** may be
+  available for one checked UTF-8 item. It discards formatting and all
+  other clipboard formats. Press ⌘V again for a new check.
 - A local synthetic receiver for delivery testing.
 
 ## How it works
@@ -110,6 +113,12 @@ access** in the menu. If prompted, allow clipboard access only if intended.
 Missing AX focus or unreadable text can cancel a captured paste. The health
 timer checks the tap and access every five seconds without reading the clipboard.
 
+If a paste is cancelled because the field cannot be verified, click the editor
+and wait for the filled eye icon before pressing Command-V again. SafeEye
+rechecks focus for a few seconds while an editor loads. A cancelled paste
+never resumes by itself. A filled eye indicates readiness to check a shortcut,
+not confirmed delivery.
+
 ## Verification
 
 Run `sh scripts/check-stage-a.sh` in a logged-in macOS session. Build both
@@ -130,7 +139,8 @@ See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 ## Security limitations
 
 Typing, menu pastes, other shortcuts, file access by agents and rich paste
-encodings can evade detection. Raw HTML and RTF require review. Focus and clipboard races remain
+encodings can evade detection. HTML requires review. Simple RTF may pass
+when its decoded text exactly matches the plain text. Focus and clipboard races remain
 possible. Credentials can be missed. Never rely on one layer. Review
 [Security](SECURITY.md) for exact matching limits and timing risks.
 

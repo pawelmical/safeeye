@@ -2,7 +2,7 @@ import AppKit
 
 @main
 struct DestinationChecks {
-    @MainActor static func main() {
+    @MainActor static func main() async {
         for role in ["AXGroup","AXWebArea","AXWindow","AXButton",""] {
             precondition(!DestinationSnapshot.accepts(role:role,sameWindow:true),role)
         }
@@ -10,5 +10,62 @@ struct DestinationChecks {
         precondition(DestinationSnapshot.accepts(role:kAXTextFieldRole,sameWindow:true))
         precondition(DestinationSnapshot.accepts(role:kAXTextAreaRole,sameWindow:true))
         print("PASS AX container refusal, wrong window, text field and text area")
+        let watch = DestinationWatch()
+        var calls = 0
+        var invalidations = 0
+        watch.invalidate = { invalidations += 1 }
+        let app = NSRunningApplication.current
+        let stub = AXUIElementCreateApplication(app.processIdentifier)
+        let sample: @MainActor (UInt64) -> DestinationSnapshot? = { generation in
+            calls += 1
+            guard calls > 1 else { return nil }
+            return DestinationSnapshot(app:app,pid:app.processIdentifier,bundle:"fixture",
+                url:URL(fileURLWithPath:"/"),window:stub,field:stub,epoch:generation)
+        }
+        watch.refresh(sample)
+        let deadline = ContinuousClock.now + .seconds(1)
+        while watch.snapshot == nil && ContinuousClock.now < deadline {
+            try? await Task.sleep(for:.milliseconds(10))
+        }
+        guard watch.snapshot?.epoch == watch.epoch, calls == 2, invalidations == 1 else {
+            print("FAIL transient AX noValue did not recover · samples",calls)
+            exit(1)
+        }
+        print("PASS temporary AX failure recovers without another notification")
+
+        var staleCalls = 0
+        watch.refresh { _ in staleCalls += 1; return nil }
+        precondition(watch.snapshot == nil)
+        let until = ContinuousClock.now + .seconds(1)
+        while staleCalls == 0 && ContinuousClock.now < until { await Task.yield() }
+        precondition(staleCalls == 1)
+        watch.refresh(sample)
+        let next = watch.epoch
+        try? await Task.sleep(for:.milliseconds(120))
+        precondition(staleCalls == 1 && watch.snapshot?.epoch == next && calls == 3)
+        print("PASS focus change cancels old retry and successful sample stops recovery")
+
+        let old = watch.snapshot!
+        // A missing AX field must discard the cached destination even if no
+        // FocusedUIElementChanged notification was received.
+        let confirmed = watch.confirm(old)
+        guard !confirmed, watch.snapshot == nil, watch.epoch != old.epoch else {
+            print("FAIL stale focus is reused after failed verification")
+            exit(1)
+        }
+        print("PASS failed verification clears cached field")
+
+        watch.refresh(sample)
+        watch.reset()
+        await Task.yield()
+        precondition(watch.snapshot == nil && calls == 3)
+        watch.refresh { generation in
+            watch.reset() // Simulate invalidation during a synchronous AX read.
+            return sample(generation)
+        }
+        let limit = ContinuousClock.now + .seconds(1)
+        while calls < 4 && ContinuousClock.now < limit { await Task.yield() }
+        precondition(calls == 4 && watch.snapshot == nil)
+        print("PASS reset before and during a sample prevents stale publication")
     }
 }

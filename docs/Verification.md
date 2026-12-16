@@ -5,6 +5,11 @@
 Run `sh scripts/check-stage-a.sh` in a GUI session. This includes `sh scripts/check.sh`,
 private pasteboard tests, identity, AX role, policy and cancellation checks. This compiles Swift 6
 executables directly with the installed compiler. No packages are installed.
+The native clipboard test writes synthetic fixtures to a uniquely named
+pasteboard. If the private write fails, run the full script from Terminal
+in the logged-in desktop session. A restricted runner can deny this write.
+The command exits with a failure until the native checks actually run and pass.
+Running the clipboard binary without `--native` covers only the in-memory cases.
 The core suite uses synthetic material and injected model outcomes. It covers
 all 64 combinations of process, window, focus, clipboard, trust and tap flags.
 Those checks exercise the decision function, not macOS revocation. A second
