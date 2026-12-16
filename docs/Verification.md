@@ -2,7 +2,8 @@
 
 ## Automated checks
 
-From the repository root run `sh scripts/check.sh`. This compiles Swift 6
+Run `sh scripts/check-stage-a.sh` in a GUI session. This includes `sh scripts/check.sh`,
+private pasteboard tests, identity, AX role, policy and cancellation checks. This compiles Swift 6
 executables directly with the installed compiler. No packages are installed.
 The core suite uses synthetic material and injected model outcomes. It covers
 all 64 combinations of process, window, focus, clipboard, trust and tap flags.
@@ -22,8 +23,13 @@ frameworks even when the OS reports model availability.
 
 Quit other copies. Run the receiver test in README. Confirm the destination
 counts after each step. An ordinary delivery both before and after the
-block is essential. The original probe used a literal marker. The current
-probe uses the Pushover rule, the actual scanner and an outcome pipe.
+block is essential. Use the separate SafeEyeReceiver target. With protection paused,
+require one Secret delivery after Reset, Secret and Command-V. Re-enable
+protection and repeat the sequence from README. Use Reset between scenarios.
+Use Delayed after Secret to replace the fixture two seconds later. Decide only
+after Ordinary ready. Require zero changes. Repeat with a field change and
+a window switch while the warning is visible. Test reusing Allow once by
+pressing Command-V again without replacing the clipboard. Require a new warning.
 
 For each selected app, use an empty unsent draft or offline local text field
 with no private content. In a terminal use only a harmless single line with
@@ -83,28 +89,40 @@ codesign -dr- .build/Build/Products/Debug/SafeEye.app
 
 The second command may reveal the signing identity. Keep its output private.
 Use the same Apple Development identity and bundle identifier across builds.
-If a mismatch is confirmed, quit SafeEye and remove only its stale approval
-in System Settings. With explicit user consent, the equivalent targeted
-reset is `tccutil reset Accessibility pl.safeeye.probe`. Relaunch the intended
-binary and grant fresh access through macOS. This reset revokes the previous
-decision and grants nothing. Do not reset unrelated apps.
+Check consent in System Settings. Do not reset system permissions as part of testing.
 
 ## Automated native receiver
 
-Quit all copies first. Save anything important from the clipboard. The command
-below deliberately replaces it three times. Do not interact with other windows
-during the check. It requires the same Accessibility permission as the app.
+Build both Debug schemes with the same derived data directory. Quit other
+copies. These commands restrict the test instance to the receiver and enable
+timings. The scope override expires when that instance exits. Normal apps
+are outside protection during this run. Keep stdout files private and use
+new paths for every run because open may append.
 
 ```sh
-open -n .build/Build/Products/Debug/SafeEye.app --args --probe --synthetic-check
+xcodebuild -project SafeEye.xcodeproj -scheme SafeEyeReceiver -configuration Debug -derivedDataPath "$PWD/.build" build
+dir="$PWD/.build/Build/Products/Debug"
+open -n --stdout "$PWD/.build/guard-session.txt" "$dir/SafeEye.app" --args -apps '(pl.safeeye.receiver)' -paused NO --metrics
+open "$dir/SafeEyeReceiver.app"
 ```
 
-The child sends a ready byte after installing its event handler. While the
-child has focus, the parent posts synthetic Command-V key downs through the
-HID event stream. It stops on a failed precondition or unexpected sequence.
-The ordinary and synthetic inputs follow the session tap and scanner path.
-The receiver reports actual reads over the pipe. Require Receiver ready,
-Blocked 1 and “Two ordinary deliveries · one block · no other deliveries”.
-Keyboard hardware, third-party focus behavior and the interactive warning
-actions require separate manual testing. A failed manual run may leave
-counters out of sequence. Start a fresh probe before retrying.
+Prepare the following command first. Run it with a short launch delay, then
+activate Receiver A and click 100 plain before the driver starts. The delay
+only allows window switching. The driver requires a ready label and the field
+must remain focused. This test overwrites the clipboard 100 times.
+
+```sh
+sleep 5 && open -g -n -W --stdout "$PWD/.build/driver-session.txt" "$dir/SafeEye.app" --args --drive-receiver
+```
+
+The Debug driver runs as a second process. It posts only to the frontmost
+sibling receiver after checking PID, URL, ID, field and clipboard generation.
+A test-only loop waits up to three seconds for each status label change,
+with 100 ms pacing after acknowledgment. The receiver has a separate 15 s
+watchdog. Compare the final receiver counters with the driver outcome,
+100 guard requests and 200 process shortcuts including replays. Check for
+late or duplicate changes. Neither launch success nor ordinary delivery alone
+proves protection. Also require the secret and paused negative controls.
+Keep every failed run. Driver timing includes AX acknowledgment. Receiver
+ready-to-edit time includes pacing. Physical Command-V needs a separate test.
+Quit the test instance and relaunch SafeEye normally to restore selected apps.

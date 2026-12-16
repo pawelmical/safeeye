@@ -1,4 +1,144 @@
-# Local validation record
+# Stage A · 15–16 December 2026
+
+**NO-GO for declaring Stage A verified.** A process-directed test passed.
+The session tap and third-party compatibility need separate evidence.
+
+## A0 and provenance
+
+Working directory /Users/pawelmical/Projects/SafeEye, main. The initial
+inspection reported an unborn HEAD with 28 untracked entries. On resumption
+HEAD was e188375. The working tree includes new files outside git diff.
+No commits or signing configuration changes were made by the implementation.
+macOS 27.2.1, arm64, Xcode 27.3, SDK 27.3, Swift 6.4.4, deployment 26.0.
+One initial SafeEye instance (7160), pause off, default scope com.openai.chat,
+com.openai.codex, com.anthropic.claudefordesktop, AI off. The signed diagnostic
+started its child after AX and posting preflights. The old global HID automation
+was excluded because it could not bind the synthetic shortcut to the receiver.
+The isolated Pushover rule blocked. Baseline Debug and Release passed strict
+Apple Development verification. Both had identifier pl.safeeye.probe.
+
+## Changes and evidence
+
+- A1 replaced the in-process probe and its custom response path with the
+  SafeEyeReceiver target (pl.safeeye.receiver), two windows, NSTextField
+  and rich NSTextView. No scanner dependency. An initial paused delivery
+  and an A7 paused delivery each produced exactly one synthetic secret.
+- A2 replaced fixed product labels with discovered application metadata.
+  Workspace lookup alone missed the installed ChatGPT. The final catalog
+  resolves /Applications/ChatGPT.app as com.openai.codex on this machine.
+  Unresolved IDs, missing metadata, duplicates and rename checks passed.
+- A3 private NSPasteboard integration with safe plain and synthetic Pushover
+  HTML in one item returned allow through the original plain-only reader
+  and block through the new snapshot. Changed generation was rejected.
+- A4 the old predicate accepted the same valid ticket twice. This did not
+  demonstrate two deliveries. The new state machine enforces transitions and
+  consumes the replay permission once. Tests initially could not compile
+  against the missing APIs. 28 named routing and transaction cases now pass.
+- A5 pre-cancelled work invoked the injected classifier before the fix.
+  Final test recorded zero calls. A blocked count requires a denied detection.
+  The health timer checks access and tap state only. Lifecycle notifications
+  invalidate work. Actual OS revocation, disablement, lock and sleep are untested.
+- A6 and A7 Debug and Release for both targets built and passed codesign
+  --verify --strict under Apple Development. SafeEye designated requirements
+  matched. The core suite passed 125 assertions and 121 accounting sequences
+  at baseline and on the final run. These are logic results. Final checks
+  also include 19 clipboard cases plus drift, AX roles, outcome accounting,
+  application catalog, private pasteboard and fixture replacement. Source
+  checks found three reviewed stdout sites for Debug status, timings and
+  driver results. This does not constitute a runtime OS log audit.
+
+## Native delivery and attempts
+
+Only fabricated samples. The test scope temporarily selected the receiver.
+Shortcut injection targeted a process. No physical-key result is inferred.
+
+| Run | Observed outcome |
+| --- | --- |
+| First automation before frontmost verification | One ordinary and one unauthorized synthetic secret delivery. No panel was found. The exact initial foreground state was not recorded. |
+| Explicitly activated receiver | Cancel kept secret at zero. Ordinary delivered once. Allow once delivered one secret. A second attempt required another decision and Cancel kept the count at one. |
+| Original self-posting batch | First operation timed out. No guard callback recorded for that request. 99 unattempted. |
+| Restart and background | Two ordinary shortcuts suppressed with unverifiable destination. One ordinary delivered after foreground activation. The updated guard registers process taps for running selected apps even in the background. |
+| UI-controlled batches | Two interrupted batches each confirmed one ordinary then timed out waiting for the next input. The UI controller also refused actions on stale window state. No additional deliveries counted for aborted starts. |
+| Unpaced Debug driver | Two confirmed, third cancelled on focus notification. One missing ordinary, one timeout observed by both driver and receiver. Remaining 97 unattempted. |
+| Paced A6 | 100/100 ordinary, 100 requests, 200 process callbacks including replay. Median 32.22 ms, p95 40.90 ms. |
+| Paced A7 | 100/100 ordinary plus one separate preflight delivery. 101 requests, 202 callbacks. Median 18.84 ms, p95 29.11 ms. |
+| Final fixture generation check | 100/100 ordinary, 100 requests, 200 callbacks. Median 19.39 ms, p95 30.96 ms. |
+
+All completed batches used 100 ms pacing after acknowledgment. Each had
+zero missing, duplicate, other, secret or timed-out deliveries. No aggregate
+success rate mixes aborted preparations and issued shortcuts. Earlier failures
+remain above. A6 redacted copy delivered nothing automatically. A subsequent
+manual shortcut delivered one expected Other. A delayed fixture replacement
+invalidated Allow once and another fresh shortcut delivered ordinary text.
+Switching fields and returning cancelled the pending request. A7 confirmed
+one explicit release, another warning, and no new delivery after Cancel.
+Appending ordinary text then produced Ordinary 1 and Secret 1. In the rich
+text control ordinary, cancelled Pushover, ordinary gave 2/0/0/0.
+No independent coverage of window B, concurrent clipboard writers, system
+peripheral input, forced process termination during replay or late AX events.
+
+## Performance
+
+Debug local receiver, AI disabled. Timings in milliseconds. The first and
+second callback groups are successive groups of 100 mixed original and replay
+callbacks. They are not hardware tap timings. The driver interval includes
+AX acknowledgment and preparation of the next fixture. Receiver ready-to-edit
+times include pacing. Metrics are diagnostic samples on this machine only.
+
+| Metric | Median | p95 |
+| --- | ---: | ---: |
+| Baseline optimized 10 KiB, 0 registered | 1.208 | 1.576 |
+| Baseline optimized 10 KiB, 1 registered | 10.734 | 10.905 |
+| Final optimized 10 KiB, 0 registered | 1.107 | 1.347 |
+| Final optimized 10 KiB, 1 registered | 10.608 | 10.838 |
+| Final process callback group 1 | 1.0546 | 4.6223 |
+| Final process callback group 2 | 0.9655 | 6.2722 |
+| Initial clipboard capture | 0.5601 | 0.8301 |
+| Destination verification | 1.1434 | 1.6078 |
+| Final validation | 1.3159 | 6.3921 |
+| Capture to replay request | 4.8693 | 10.7182 |
+| Driver to observed acknowledgment | 19.39 | 30.96 |
+
+Eleven one-second ps samples after A6 testing returned median and p95
+0.0% CPU and 81,264 KiB RSS each. RSS exceeds 40 MiB and differs from
+physical footprint. Wakeups, Instruments, Release idle memory and power
+were not measured. Registered-secret performance remains outside this scope.
+
+## Compatibility
+
+| App | Result |
+| --- | --- |
+| SafeEyeReceiver | Directed Debug shortcuts tested in window A, both controls |
+| ChatGPT | Installed ID verified, delivery NOT TESTED |
+| Claude | Installed, delivery NOT TESTED |
+| Codex | No separate Codex.app found under /Applications, NOT TESTED |
+| Terminal | Installed, NOT TESTED |
+| iTerm2 | No iTerm.app found under /Applications, NOT TESTED |
+| Safari and Chrome | Installed, NOT TESTED |
+
+No isolated AI client or terminal target was established. Browser access host
+was unavailable for a verified local HTML tab. No live chat or shell was used.
+
+## A7 independent read-only review
+
+Locations below refer to the first review snapshot. Each prediction was checked
+against the source. These findings do not establish an observed secret delivery.
+
+| Priority and location | Expected and observed or predicted behavior | Follow-up |
+| --- | --- | --- |
+| P1 Warning.swift 11–22, 36–38 | Stale click should expire. It could invoke the newest callback. Static. | Require same live panel. Delayed click not reproduced. |
+| P1 Destination.swift 34–37 | Ambiguous container should cancel. A generic AXGroup was accepted. Static. | Require text role and matching AXWindow. Policy and native controls passed. |
+| P1 Clipboard.swift 71–86 | Ambiguous UTF-16 should require review. Missing BOM returned allow in a test. | Missing and conflicting BOM cases now review. |
+| P1 ReceiverDriver.swift 33–54 and receiver 184–187 | Foreign generation could be used after selection. Static. | Check exact synthetic bytes within a stable generation before selecting. Recheck before posting. Private board and 100 delivery rerun passed. |
+| P1 SafeEyeApp/main.swift 4–5 | Driver failures exited successfully. Static. | Failure exits 1. Check counts independently because ordinary delivery alone proves no guard activity. |
+| P2 TransactionChecks.swift 29–30 | Test predicate was disconnected. Static. | Production uses valid and consume. Negative tests passed. |
+| P2 SafeEyeReceiver/main.swift 84–93 | Earlier marker could be counted again. Static. | Account for the inserted range. Native append test passed. |
+| P2 scripts/check.sh 10 | Search missed receiver and FileHandle. Static. | Extended search and separate review of stdout sites. |
+
+The second review found no outstanding earlier P1 in production. Its last
+driver race was addressed after review. See SECURITY.md for residual races.
+
+## Historical record before Stage A
 
 Environment reported macOS 27.2.1 arm64, Xcode 27.3, macOS SDK 27.3 and
 Swift 6.4.4. The deployment target is macOS 26.0. No macOS 26 device was

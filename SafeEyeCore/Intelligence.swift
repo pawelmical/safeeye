@@ -12,16 +12,18 @@ enum Intelligence {
         let schema = try GenerationSchema(root: DynamicGenerationSchema(name: "Risk",
             description: "Block only if context strongly suggests a real credential",
             anyOf: ["review", "block"]), dependencies: [])
+        try Task.checkCancellation()
         let response = try await session.respond(to: "Surrounding topic is " + context.rawValue, schema: schema)
         return try String(response.content) == "block"
     }
 
     static func refine(_ finding: Finding, enabled: Bool, timeout: Duration = .seconds(2),
                        classifier: @escaping @Sendable (Finding.Context) async throws -> Bool = classify) async -> Finding {
-        guard enabled, finding.verdict == .review, let context = finding.context else { return finding }
+        guard !Task.isCancelled, enabled, finding.verdict == .review, let context = finding.context else { return finding }
         // A task group could wait for an uncooperative model after the deadline.
         let (stream, channel) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let inference = Task.detached {
+            guard !Task.isCancelled else { return }
             let result = (try? await classifier(context)) ?? false
             channel.yield(result)
         }

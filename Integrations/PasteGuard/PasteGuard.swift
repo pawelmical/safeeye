@@ -14,21 +14,14 @@ final class PasteGuard: ObservableObject {
     @Published private(set) var last = "None"
     @Published private(set) var vault: Protected?
     @Published var ai = UserDefaults.standard.bool(forKey: "ai") {
-        didSet { UserDefaults.standard.set(ai, forKey: "ai") }
+        didSet { abort("Paste cancelled · settings changed"); UserDefaults.standard.set(ai, forKey: "ai") }
     }
     private var day = Calendar.current.startOfDay(for: Date())
     private var port: CFMachPort?
     private var policy = PastePolicy()
-    private let tag = Int64.random(in: 1...Int64.max)
-    private let fixtureTag = Int64.random(in: Int64.min ... -1)
     private let warning = Warning()
     private var monitor: Timer?
     private var activation: NSObjectProtocol?
-    var receiver: Process?
-    var onBlock: (() -> Void)?
-    var probe = false
-    let status = NSTextField(labelWithString: "Unavailable")
-    let counts = NSTextField(labelWithString: "Blocked 0")
 
     private var authorized: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
     func requestAccess() {
@@ -47,7 +40,10 @@ final class PasteGuard: ObservableObject {
 
     private func report(_ text: String) {
         message = text
-        status.stringValue = text
+        if metrics {
+            let status = text.hasPrefix("Paste held") ? "Paste held" : text
+            diagnostic(status)
+        }
     }
 
     func setEnabled(_ value: Bool) {
@@ -68,14 +64,77 @@ final class PasteGuard: ObservableObject {
         vault = changed
     }
 
+    private var outcome = PasteOutcome()
+    private var lifecycle = [NSObjectProtocol]()
+    private var suspended = Set<String>()
+
+    private func observeLifecycle() {
+        guard lifecycle.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        lifecycle.append(center.addObserver(forName:NSWorkspace.didLaunchApplicationNotification,
+            object:nil,queue:.main) { [weak self] note in
+            let launched = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                if let launched { self?.register(launched) }
+            }
+        })
+        let events: [(Notification.Name,String,Bool)] = [
+            (NSWorkspace.willSleepNotification,"sleep",true),
+            (NSWorkspace.didWakeNotification,"sleep",false),
+            (NSWorkspace.screensDidSleepNotification,"display",true),
+            (NSWorkspace.screensDidWakeNotification,"display",false),
+            (NSWorkspace.sessionDidResignActiveNotification,"session",true),
+            (NSWorkspace.sessionDidBecomeActiveNotification,"session",false),
+            (Notification.Name("com.apple.screenIsLocked"),"lock",true),
+            (Notification.Name("com.apple.screenIsUnlocked"),"lock",false)
+        ]
+        for (name,key,down) in events {
+            let source: NotificationCenter = key == "lock" ? DistributedNotificationCenter.default() : center
+            lifecycle.append(source.addObserver(forName:name,object:nil,queue:.main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if down { self.suspended.insert(key) } else { self.suspended.remove(key) }
+                    if self.enabled { self.install() }
+                }
+            })
+        }
+        lifecycle.append(center.addObserver(forName:NSWorkspace.didTerminateApplicationNotification,
+            object:nil,queue:.main) { [weak self] note in
+            let ended = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self, let ended else { return }
+                if let tap = self.ports.removeValue(forKey:ended) { CFMachPortInvalidate(tap) }
+                guard self.watch.app == ended else { return }
+                self.detach()
+                self.report("Paste cancelled · destination closed")
+            }
+        })
+    }
+
+    private func account(released: Bool) {
+        if let category = outcome.end(released:released) {
+            refreshDay()
+            blocked += 1
+            last = category
+        }
+    }
+
     private func cancel() {
+        account(released:false)
+
         policy.cancel()
+        work?.cancel(); work = nil
+        expiry?.cancel(); expiry = nil
+        permit = nil
         warning.dismiss()
     }
 
     private func stop(_ reason: String) {
         cancel()
         active = false
+        detach()
+        for tap in ports.values { CFMachPortInvalidate(tap) }
+        ports.removeAll()
         if let port { CFMachPortInvalidate(port) }
         port = nil
         monitor?.invalidate()
@@ -95,11 +154,13 @@ final class PasteGuard: ObservableObject {
 
     @discardableResult
     func install() -> Bool {
+        observeLifecycle()
         stop("Paused")
+        guard suspended.isEmpty else { report("Session inactive"); return false }
         do { vault = try Protected.load() }
         catch { vault = nil; report("Keychain unavailable"); return false }
-        guard enabled || probe else { return false }
-        guard probe || !apps.isEmpty else { report("No apps selected"); return false }
+        guard enabled else { return false }
+        guard !apps.isEmpty else { report("No apps selected"); return false }
         guard AXIsProcessTrusted() else { report("Accessibility denied"); return false }
         guard CGPreflightPostEventAccess() else { report("Event posting denied"); return false }
         let callback: CGEventTapCallBack = { _, type, event, context in
@@ -126,169 +187,257 @@ final class PasteGuard: ObservableObject {
         CGEvent.tapEnable(tap: tap, enable: true)
         guard live else { stop("Tap disabled"); return false }
         active = true
+        for app in NSWorkspace.shared.runningApplications { register(app) }
         report("Tap enabled")
+        attach()
         activation = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cancel() }
+            MainActor.assumeIsolated { self?.attach() }
         }
         // No pasteboard access here. macOS can revoke trust without a tap callback.
         monitor = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.refreshDay()
-                if !self.authorized || !self.live { self.stop("Access lost · retry required") }
+                if !self.authorized || !self.live || (self.endpoint != nil && !self.ready) {
+                    self.stop("Access lost or tap disabled · retry required")
+                }
             }
         }
         monitor?.tolerance = 1
         return true
     }
 
-    func sendTestShortcut(to process: Process, fixture: String) -> Bool {
-        guard probe, process === receiver, process.isRunning, authorized, live,
-              policy.pending == nil, let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier == process.processIdentifier, let before = focus(app),
-              fixture == Fixture.ordinary || fixture == Fixture.secret,
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false) else { return false }
-        let board = NSPasteboard.general
-        board.clearContents()
-        guard board.setString(fixture, forType: .string) else { return false }
-        let version = board.changeCount
-        guard board.string(forType: .string) == fixture, let now = focus(app),
-              CFEqual(now.window, before.window), process.isRunning, live, authorized,
-              NSWorkspace.shared.frontmostApplication == app, board.changeCount == version else { return false }
-        down.flags = .maskCommand
-        down.setIntegerValueField(.eventSourceUserData, value: fixtureTag)
-        down.post(tap: .cghidEventTap)
-        up.flags = .maskCommand
-        up.postToPid(process.processIdentifier)
-        return true
+
+    private let watch = DestinationWatch()
+    private var ports = [NSRunningApplication:CFMachPort]()
+    private var endpoint: CFMachPort?
+    private var work: Task<Void,Never>?
+    private var expiry: Task<Void,Never>?
+    private var permit: (ticket:UInt64, tag:Int64, target:DestinationSnapshot, version:Int)?
+
+    private var ready: Bool {
+        guard active, enabled, live, let endpoint else { return false }
+        return CFMachPortIsValid(endpoint) && CGEvent.tapIsEnabled(tap:endpoint)
     }
 
-    private func suppress(_ type: CGEventType, _ event: CGEvent) -> Bool {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            stop("Tap disabled · retry required")
-            return false
+    private func detach() {
+        cancel()
+        watch.reset()
+        endpoint = nil
+    }
+
+    private func attach() {
+        detach()
+        report("Tap ready · destination checked per paste")
+        guard active, let app = NSWorkspace.shared.frontmostApplication,
+              apps.contains(app.bundleIdentifier ?? "") else { return }
+        if metrics { report("Selected application active") }
+        watch.invalidate = { [weak self] in self?.abort("Paste cancelled · focus changed") }
+        register(app)
+        endpoint = ports[app]
+        guard ready, watch.attach(app) else {
+            report("Unable to verify destination")
+            return
         }
-        if event.getIntegerValueField(.eventSourceUserData) == tag { return false }
-        if event.getIntegerValueField(.eventSourceUserData) == fixtureTag {
-            guard probe, let receiver, receiver.isRunning,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == receiver.processIdentifier
-            else { return true }
+    }
+
+    private func register(_ app: NSRunningApplication) {
+        guard active, !app.isTerminated, app.processIdentifier > 0, apps.contains(app.bundleIdentifier ?? ""),
+              ports[app] == nil else { return }
+        let callback: CGEventTapCallBack = { _,type,event,context in
+            nonisolated(unsafe) let borrowed = event
+            let pid = pid_t(Int(bitPattern:context))
+            let drop = MainActor.assumeIsolated {
+                PasteGuard.shared.suppress(type,borrowed,destination:pid)
+            }
+            return drop ? nil : Unmanaged.passUnretained(event)
+        }
+        guard let tap = CGEvent.tapCreateForPid(pid:app.processIdentifier,place:.headInsertEventTap,
+                options:.defaultTap,eventsOfInterest:1 << CGEventType.keyDown.rawValue,callback:callback,
+                userInfo:UnsafeMutableRawPointer(bitPattern:Int(app.processIdentifier))),
+              let source = CFMachPortCreateRunLoopSource(nil,tap,0) else {
+            report("Unable to verify destination · process tap unavailable")
+            return
+        }
+        ports[app] = tap
+        CFRunLoopAddSource(CFRunLoopGetMain(),source,.commonModes)
+        CGEvent.tapEnable(tap:tap,enable:true)
+
+    }
+
+    private func abort(_ reason: String) {
+        guard policy.pending != nil else { return }
+        cancel()
+        report(reason)
+    }
+
+    private func expire(_ id: UInt64) {
+        expiry?.cancel()
+        let deadline = policy.deadline
+        expiry = Task {
+            try? await Task.sleep(until:deadline,clock:.continuous)
+            if !Task.isCancelled && policy.pending == id { abort("Paste cancelled · timeout") }
+        }
+    }
+
+    private func suppress(_ type: CGEventType, _ event: CGEvent, destination: pid_t? = nil) -> Bool {
+        let direct = destination != nil
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            stop(type == .tapDisabledByTimeout ? "Tap timed out · retry required" : "Tap disabled by input · retry required")
+            return false
         }
         guard type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 9,
-              event.flags.intersection([.maskCommand, .maskAlternate, .maskControl, .maskShift]) == .maskCommand
+              event.flags.intersection([.maskCommand,.maskAlternate,.maskControl,.maskShift]) == .maskCommand
         else {
-            if policy.pending != nil && !warning.visible { cancel() }
+            if policy.pending != nil && (type == .keyDown || !warning.contains(event.location)) {
+                abort("Paste cancelled · other input")
+            }
             return false
         }
-        guard let app = NSWorkspace.shared.frontmostApplication else { return !probe }
-        let target = event.getIntegerValueField(.eventTargetUnixProcessID)
-        if target > 0 && target != Int64(app.processIdentifier) {
-            let destination = NSRunningApplication(processIdentifier: pid_t(clamping: target))
-            return probe ? (target == Int64(receiver?.processIdentifier ?? -1) || app.processIdentifier == receiver?.processIdentifier) :
-                (apps.contains(app.bundleIdentifier ?? "") || apps.contains(destination?.bundleIdentifier ?? ""))
+        let start = DispatchTime.now().uptimeNanoseconds
+        defer { measure("callback",start) }
+        let pid = event.getIntegerValueField(.eventTargetUnixProcessID)
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            abort("Paste cancelled"); report("Unable to verify destination"); return true
         }
-        if probe {
-            guard let receiver, receiver.isRunning, app.processIdentifier == receiver.processIdentifier else { return false }
-        } else if !apps.contains(app.bundleIdentifier ?? "") { return false }
-
-        guard let ticket = policy.begin(repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
-        else { return true }
+        let matches = (pid <= 0 || pid == Int64(app.processIdentifier)) && (!direct || (destination == app.processIdentifier && app == watch.app))
+        if metrics { diagnostic(direct ? "Process shortcut" : "Session shortcut") }
+        switch PastePolicy.route(id:app.bundleIdentifier,selected:apps,matches:matches) {
+        case .pass: return false
+        case .drop:
+            abort("Paste cancelled"); report("Unable to verify destination")
+            if destination == app.processIdentifier && watch.app != app { Task { attach() } }
+            return true
+        case .inspect: break
+        }
+        if event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) {
+            guard direct, let permit, ready, permit.target.current,
+                  policy.consume(permit.ticket,epoch:watch.epoch,expected:permit.tag,
+                                 tag:event.getIntegerValueField(.eventSourceUserData),
+                                 sameVersion:NSPasteboard.general.changeCount == permit.version) else { return true }
+            account(released:true)
+            self.permit = nil
+            expiry?.cancel()
+            return false
+        }
+        guard ready, let before = watch.snapshot, before.app == app, before.current else {
+            report("Unable to verify destination")
+            Task { if watch.app == app { watch.changed() } else { attach() } }
+            return true
+        }
+        guard let id = policy.begin(repeated:event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+                                    epoch:before.epoch) else { return true }
         let version = NSPasteboard.general.changeCount
-        Task { await inspect(app, version, ticket) }
+        expire(id)
+        work = Task { await inspect(before,version,id,start) }
         return true
     }
 
-    private struct Focus {
-        let window: AXUIElement
-        let field: AXUIElement
+    private func verify(_ target: DestinationSnapshot) -> Bool {
+        let start = DispatchTime.now().uptimeNanoseconds
+        defer { measure("destination",start) }
+        return ready && authorized && target.matches(watch.epoch) && target.epoch == watch.epoch
     }
 
-    private func focus(_ app: NSRunningApplication) -> Focus? {
-        guard !app.isTerminated, NSWorkspace.shared.frontmostApplication == app else { return nil }
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(element, 0.08)
-        func read(_ key: String) -> AXUIElement? {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success,
-                  let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-            return (value as! AXUIElement)
+    private func inspect(_ target: DestinationSnapshot, _ version: Int, _ id: UInt64, _ start: UInt64) async {
+        guard policy.pending == id else { return }
+        guard policy.advance(id,.inspecting,epoch:watch.epoch), verify(target), let vault else {
+            abort("Unable to verify destination"); return
         }
-        guard let window = read(kAXFocusedWindowAttribute),
-              let field = probe ? window : read(kAXFocusedUIElementAttribute) else { return nil }
-        return Focus(window: window, field: field)
-    }
-
-    private func inspect(_ app: NSRunningApplication, _ version: Int, _ ticket: UInt64) async {
-        guard policy.pending == ticket else { return }
-        guard let before = focus(app), let vault, live, authorized,
-              NSPasteboard.general.changeCount == version,
-              let text = NSPasteboard.general.string(forType: .string),
-              NSPasteboard.general.changeCount == version else {
-            cancel()
-            report("Paste cancelled · cannot verify focus or text")
-            return
-        }
+        let snapshot: ClipboardSnapshot
+        let tick = DispatchTime.now().uptimeNanoseconds
+        do { snapshot = try ClipboardSnapshot.capture(.general,version:version) }
+        catch ClipboardSnapshot.Failure.changed { abort("Clipboard changed · paste cancelled"); return }
+        catch { abort("Incomplete scan · paste cancelled"); return }
+        measure("clipboard",tick)
         let useAI = ai
-        let test = probe
-        let finding = await Task.detached {
-            let initial = Scanner.scan(text, vault: vault)
-            return await Intelligence.refine(initial, enabled: useAI)
-        }.value
-        guard policy.pending == ticket else { return }
+        guard !Task.isCancelled, policy.pending == id, ContinuousClock.now < policy.deadline else { return }
+        let analysis = Task.detached { await snapshot.inspect(vault:vault,ai:useAI) }
+        let result = await withTaskCancellationHandler { await analysis.value } onCancel: { analysis.cancel() }
+        guard policy.pending == id, !Task.isCancelled, let finding = result else { return }
         refreshDay()
         scanned += 1
+        let stamp = snapshot.stamp
         let finish: (Warning.Choice) -> Void = { [weak self] choice in
-            self?.finish(choice, app, version, ticket, before, warningDecision: finding.verdict != .allow)
+            self?.finish(choice,target,stamp,id,start)
         }
-        if finding.verdict == .allow {
-            finish(test && text != Fixture.ordinary ? .cancel : .allow)
-            return
+        guard NSPasteboard.general.changeCount == version else { abort("Clipboard changed · paste cancelled"); return }
+        if finding.verdict == .allow { finish(.allow); return }
+        guard verify(target), policy.advance(id,.awaitingDecision,epoch:watch.epoch) else {
+            abort("Paste cancelled · destination or timeout"); return
         }
-        last = finding.category
-        report("Paste held · \(last)")
-        if probe {
-            blocked += 1
-            counts.stringValue = "Blocked \(blocked)"
-            if finding.category == "Pushover" { onBlock?() }
-            finish(.cancel)
-            return
-        }
-        blocked += 1
-        warning.show(finding, app: app.localizedName ?? "Selected app", completion: finish)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(20))
-            if self?.policy.pending == ticket { self?.cancel() }
-        }
+        outcome.hold(finding)
+        report("Paste held · " + finding.category)
+        expire(id)
+        warning.show(finding,app:target.app.localizedName ?? target.bundle,complete:stamp.canReplay,completion:finish)
     }
 
-    private func finish(_ choice: Warning.Choice, _ app: NSRunningApplication, _ version: Int,
-                        _ ticket: UInt64, _ before: Focus, warningDecision: Bool) {
-        guard policy.pending == ticket else { return }
-        defer { policy.cancel() }
-        report("Paste cancelled")
-        guard choice != .cancel, let current = focus(app),
-              policy.valid(ticket, sameProcess: !app.isTerminated && NSWorkspace.shared.frontmostApplication == app,
-                           sameWindow: CFEqual(current.window, before.window), sameFocus: CFEqual(current.field, before.field),
-                           sameClipboard: NSPasteboard.general.changeCount == version, trusted: authorized, tapEnabled: live)
-        else { return }
+    private func finish(_ choice: Warning.Choice, _ target: DestinationSnapshot, _ stamp: ClipboardSnapshot.Stamp,
+                        _ id: UInt64, _ start: UInt64) {
+        guard policy.pending == id else { return }
+        guard choice != .cancel, stamp.canReplay, policy.advance(id,.validating,epoch:watch.epoch) else {
+            abort("Paste cancelled"); return
+        }
+        let board = NSPasteboard.general
+        guard (try? ClipboardSnapshot.capture(board,version:stamp.version).stamp) == stamp else {
+            abort("Clipboard changed · paste cancelled"); return
+        }
+        let checking = DispatchTime.now().uptimeNanoseconds
+        guard let fresh = DestinationSnapshot.sample(target.app,epoch:watch.epoch),
+              policy.valid(id,sameProcess:target.current && fresh.pid == target.pid,
+                           sameWindow:CFEqual(target.window,fresh.window),
+                           sameFocus:CFEqual(target.field,fresh.field) && target.epoch == watch.epoch,
+                           sameClipboard:board.changeCount == stamp.version,trusted:authorized,tapEnabled:ready)
+        else { abort("Unable to verify destination"); return }
+        measure("validation",checking)
+        guard board.changeCount == stamp.version else { abort("Clipboard changed · paste cancelled"); return }
         if choice == .redact {
-            guard NSPasteboard.general.changeCount == version else { return }
-            NSPasteboard.general.clearContents()
-            if NSPasteboard.general.setString("[REDACTED]", forType: .string) { report("Redacted copy ready") }
+            guard policy.advance(id,.finished,epoch:watch.epoch) else { abort("Paste cancelled"); return }
+            expiry?.cancel()
+            account(released:false)
+            let generation = board.clearContents()
+            report(board.changeCount == generation && board.setString("[REDACTED]",forType:.string)
+                   ? "Redacted copy ready" : "Copy failed")
             return
         }
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false),
-              NSWorkspace.shared.frontmostApplication == app, NSPasteboard.general.changeCount == version else { return }
-        for event in [down, up] {
-            event.flags = .maskCommand
-            event.setIntegerValueField(.eventSourceUserData, value: tag)
-            event.postToPid(app.processIdentifier)
+        guard let down = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:true),
+              let up = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:false) else {
+            abort("Paste cancelled"); return
         }
-        if warningDecision { blocked = max(0, blocked - 1) }
+        let tag = Int64.random(in:1...Int64.max)
+        for event in [down,up] {
+            event.flags = .maskCommand
+            event.setIntegerValueField(.eventSourceUserData,value:tag)
+        }
+        guard target.current, board.changeCount == stamp.version, policy.advance(id,.replaying,epoch:watch.epoch)
+        else { abort("Paste cancelled"); return }
+        permit = (id,tag,target,stamp.version)
+        expire(id)
+        down.postToPid(target.pid)
+        up.postToPid(target.pid)
+        measure("request",start)
         report("Paste requested")
     }
+
+    private func diagnostic(_ status: String) {
+        Task { FileHandle.standardOutput.write(Data((status + "\n").utf8)) }
+    }
+
+    private var samples = [String:[Double]]()
+    private func measure(_ key: String, _ start: UInt64) {
+        guard metrics else { return }
+        samples[key,default:[]].append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6)
+        if samples[key]!.count == 100 {
+            let sorted = samples.removeValue(forKey:key)!.sorted()
+            let line = String(format:"%@ n=100 median=%.4f p95=%.4f ms\n",key,(sorted[49]+sorted[50])/2,sorted[94])
+            Task { FileHandle.standardOutput.write(Data(line.utf8)) }
+        }
+    }
+    #if DEBUG
+    private let metrics = CommandLine.arguments.contains("--metrics")
+    #else
+    private var metrics: Bool { false }
+    #endif
 }

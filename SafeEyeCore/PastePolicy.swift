@@ -1,16 +1,62 @@
 struct PastePolicy {
+    enum Phase { case idle, captured, inspecting, awaitingDecision, validating, replaying, finished, cancelled }
+    enum Route { case pass, inspect, drop }
+    static func route(id: String?, selected: [String], matches: Bool) -> Route {
+        guard matches, let id, !id.isEmpty else { return .drop }
+        return selected.contains(id) ? .inspect : .pass
+    }
+    private(set) var phase = Phase.idle
     private(set) var pending: UInt64?
+    private(set) var deadline = ContinuousClock.now
+    private var epoch: UInt64 = 0
     private var generation: UInt64 = 0
 
-    mutating func begin(repeated: Bool) -> UInt64? {
+    mutating func begin(repeated: Bool, epoch: UInt64 = 0, now: ContinuousClock.Instant = .now) -> UInt64? {
         guard pending == nil, !repeated else { return nil }
         generation &+= 1
         pending = generation
+        self.epoch = epoch
+        deadline = now + .seconds(4)
+        phase = .captured
         return generation
     }
-    mutating func cancel() { pending = nil }
+
+    mutating func advance(_ id: UInt64, _ next: Phase, epoch: UInt64, now: ContinuousClock.Instant = .now) -> Bool {
+        guard pending == id, epoch == self.epoch, now < deadline else { return false }
+        switch (phase,next) {
+        case (.captured,.inspecting), (.inspecting,.validating), (.awaitingDecision,.validating): break
+        case (.inspecting,.awaitingDecision): deadline = now + .seconds(20)
+        case (.validating,.replaying): deadline = min(deadline,now + .milliseconds(300))
+        case (.validating,.finished), (.replaying,.finished): pending = nil
+        default: return false
+        }
+        phase = next
+        return true
+    }
+
+    mutating func consume(_ id: UInt64, epoch: UInt64, expected: Int64, tag: Int64, sameVersion: Bool) -> Bool {
+        guard phase == .replaying, expected == tag, sameVersion else { return false }
+        return advance(id,.finished,epoch:epoch)
+    }
+
+    mutating func cancel() {
+        guard pending != nil else { return }
+        phase = .cancelled
+        pending = nil
+    }
     func valid(_ ticket: UInt64, sameProcess: Bool, sameWindow: Bool, sameFocus: Bool,
                sameClipboard: Bool, trusted: Bool, tapEnabled: Bool) -> Bool {
         pending == ticket && sameProcess && sameWindow && sameFocus && sameClipboard && trusted && tapEnabled
+    }
+}
+
+struct PasteOutcome {
+    private(set) var heldSecret: String?
+    mutating func hold(_ finding: Finding) {
+        heldSecret = finding.verdict == .block ? finding.category : nil
+    }
+    mutating func end(released: Bool) -> String? {
+        defer { heldSecret = nil }
+        return released ? nil : heldSecret
     }
 }

@@ -62,15 +62,14 @@ open .build/Build/Products/Debug/SafeEye.app
 
 The script selects the team from a single valid Apple Development identity
 and writes only the team ID to the ignored .build/LocalTeam.xcconfig.
-With multiple identities, select the desired team in Xcode. To build without
-a certificate, choose Sign to Run Locally in Xcode. A changed ad hoc binary
-may require fresh permission. Do not mix builds during a receiver test.
+With multiple identities, select the desired team in Xcode. Keep the same
+Apple Development identity for both configurations.
 
 Open SafeEye.xcodeproj, choose SafeEye and My Mac, then press Command-R.
 Xcode's default Derived Data path can differ from the script's output.
 
-Open Settings from the menu to choose applications. Default bundle IDs cover
-ChatGPT, Codex and Claude. Add the installed app manually if its ID differs.
+Open Settings from the menu to choose applications. Settings resolves local names and installation paths. A bundle ID selects
+all installations sharing that ID. Verify the path on your Mac.
 Safari, Chrome, Terminal and iTerm2 are opt-in. The list expresses intended
 scope. It does not certify compatibility.
 
@@ -85,32 +84,18 @@ timer checks the tap and access every five seconds without reading the clipboard
 
 ## Verification
 
-Run `sh scripts/check.sh` for the core suite, delivery accounting, source
-logging check and benchmark. See the [verification guide](docs/Verification.md)
-for Keychain, model, Instruments and per-application tests.
-
-Quit the menu app before running the separate receiver test.
-
-```sh
-open -n .build/Build/Products/Debug/SafeEye.app --args --probe
-```
-
-The buttons overwrite the system clipboard. Start with fresh counters.
-Keep the receiver frontmost. Press physical Command-V once after each button
-and wait for counters to settle.
-
-| Button | Ordinary received | Secret received | Other received | Guard blocked |
-| --- | ---: | ---: | ---: | ---: |
-| Copy ordinary fixture | 1 | 0 | 0 | 0 |
-| Copy synthetic secret | 1 | 0 | 0 | 1 |
-| Copy ordinary fixture | 2 | 0 | 0 | 1 |
-
-These are acceptance criteria. A warning alone cannot prove suppression.
-The operator confirmed the sequence on the initial literal-marker prototype.
-The signed build passed an automated Pushover receiver check with synthetic keystrokes.
-Close the probe and relaunch normally to use the menu bar.
+Run `sh scripts/check-stage-a.sh` in a logged-in macOS session. Build both
+SafeEye and SafeEyeReceiver in Xcode. Add SafeEyeReceiver.app in Settings.
+**The receiver buttons replace your clipboard.** Use only synthetic data.
+Press Reset, focus the first field and press Command-V once after each of
+Ordinary, Secret and Ordinary. Choose Cancel paste on the Pushover warning.
+Require two ordinary deliveries, no secret, other or duplicate deliveries
+and a one-count increase in Secrets blocked. Repeat with the rich text view.
+Check the [verification guide](docs/Verification.md) for negative controls,
+timing, limitations and the independent Debug driver.
 
 ## Privacy
+
 
 No accounts, network client, telemetry, prompt logs or clipboard history.
 See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
@@ -118,7 +103,7 @@ See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 ## Security limitations
 
 Typing, menu pastes, other shortcuts, file access by agents and rich paste
-representations can bypass inspection. Focus and clipboard races remain
+encodings can evade detection. Raw HTML and RTF require review. Focus and clipboard races remain
 possible. Credentials can be missed. Never rely on one layer. Review
 [Security](SECURITY.md) for exact matching limits and timing risks.
 

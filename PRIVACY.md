@@ -23,4 +23,9 @@ clipboard excerpts. With AI enabled, only a fixed topic label selected by
 the scanner goes to Apple's on-device SystemLanguageModel. There are no tools
 or cloud fallbacks. The manual report template contains no diagnostics.
 The optional receiver test overwrites the clipboard with synthetic samples
-and reports delivery outcomes to the parent through a pipe.
+and shows counters in two native windows. The separate Debug driver reads the
+receiver status label and clipboard version. Debug --metrics writes fixed
+operational messages and timing summaries to stdout. Only enable it for tests.
+AX observers examine foreground focus identity and roles in selected apps.
+SafeEye does not query text values or titles there. The test driver alone
+checks its own receiver window title. Transient SHA-256 digests stay in memory.

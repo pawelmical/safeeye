@@ -10,19 +10,44 @@ Only physical V (virtual key 9) with Command and without Shift, Option or
 Control in selected frontmost bundle IDs is considered. Layout remapping,
 secure input, contextual menus, typing, automation, file reads, drag and drop,
 alternate paste shortcuts and app-specific clipboard access can bypass it.
-An app can consume rich text or another pasteboard representation that differs
-from the plain string inspected by SafeEye. Missing focus or text cancels a
-captured paste. Images and file pastes can be disrupted.
+Settings resolve installed names and URLs. Selection covers every installation
+with the selected bundle ID. Neither a name nor an ID authenticates a publisher.
+The destination must be the same running application, PID, bundle ID and URL.
+A session tap suppresses the shortcut. Process taps also handle directed events
+for registered apps. Events before registration or outside these paths may escape.
+
+## Clipboard
+
+Snapshot limits are 16 items, 16 types per item and 1 MiB of supported bytes
+in total. UTF-8, native UTF-16 and external UTF-16 with BOM are decoded.
+Each representation and two combinations of plain items are scanned. A block
+wins over review. Different plain alternatives and raw HTML or RTF require
+review even without a match. Markup is never rendered. Escapes, fragments,
+alternate encodings and app-specific transformations can hide a credential.
+Opaque types are not fetched. Unknown types, decoding failures, oversized or
+unreadable data prevent replay. This can interrupt ordinary rich, file or image
+pastes. Providers may stall or allocate memory before byte limits can be checked.
 
 ## Timing
 
-The tap suppresses key-down and schedules work. The first AX window and
-focused element are sampled after suppression. Focus before that sample can
-race the scan. Process, window, focus, access, tap and pasteboard generation
-are rechecked before a tagged key pair is sent to the PID. Posting is not
-atomic with the target's later clipboard read. The tag prevents recursion,
-not spoofing. Repeated pastes while busy are dropped. A post request cannot
-prove delivery. The receiver uses a single window-wide handler.
+A foreground AX observer caches the focused window and field before capture.
+Only AXTextField and AXTextArea with a matching AXWindow are accepted.
+Applications with partial AX support may be unusable with protection enabled.
+Notifications invalidate the generation even after a return to the same field.
+Missing, delayed or coalesced notifications and reused AX objects can obscure
+changes. A single ticket allows four seconds for inspection and twenty for a
+decision. Further shortcuts while busy are suppressed. Replay requires another
+AX check and comparison of the pasteboard generation and transient digest.
+A targeted key pair uses a one-use marker checked against source PID, pending
+transaction, focus generation, clipboard version and a 300 ms deadline.
+A marker is not authentication. See Apple's [postToPid](https://developer.apple.com/documentation/coregraphics/cgevent/posttopid(_:))
+and [changeCount](https://developer.apple.com/documentation/appkit/nspasteboard/changecount).
+Ownership changes do not cover every change a provider can make. Posting does
+not reserve a field or clipboard version through the target's eventual read.
+A request can be lost, redirected within the app or consume new data.
+Redacted copy checks the clipboard before clearing it. The check, clear
+and write are separate operations. Cancellation cannot recall a posted key.
+A blocked count records a denied detected transaction, never proof of delivery.
 
 A disabled tap or revoked permission can allow events through. Tap callbacks
 and a five-second health timer update status. Delays are possible. A running

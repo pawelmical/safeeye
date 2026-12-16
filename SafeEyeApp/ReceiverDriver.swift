@@ -1,0 +1,68 @@
+#if DEBUG
+import AppKit
+import ApplicationServices
+
+// Separate, explicitly launched Debug process. No scanner, guard or clipboard content read.
+// Read only the test receiver's status label. Never query a text input value.
+@MainActor
+enum ReceiverDriver {
+    static func run() {
+        let path = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("SafeEyeReceiver.app")
+        guard AXIsProcessTrusted(), CGPreflightPostEventAccess(),
+              let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "pl.safeeye.receiver",
+              app.bundleURL?.standardizedFileURL.path == path.standardizedFileURL.path,
+              let before = DestinationSnapshot.sample(app,epoch:0) else { return result("Unavailable") }
+        func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+            var output: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element,key as CFString,&output) == .success else { return nil }
+            return output
+        }
+        guard attribute(before.field,kAXRoleAttribute) as? String == kAXTextFieldRole,
+              attribute(before.window,kAXTitleAttribute) as? String == "Receiver A",
+              let elements = attribute(before.window,kAXChildrenAttribute) as? [AXUIElement],
+              let label = elements.first(where: {
+                  attribute($0,kAXRoleAttribute) as? String == kAXStaticTextRole &&
+                  (attribute($0,kAXValueAttribute) as? String)?.hasPrefix("Ordinary 0 · Secret 0 · Other 0 · Duplicates 0\nReady for shortcut 1 of 100") == true
+              }) else { return result("Receiver not armed") }
+        var sent = DispatchTime.now().uptimeNanoseconds
+        var latency = [Double]()
+        for index in 0...100 {
+            let deadline = ContinuousClock.now + .seconds(3)
+            let prefix = "Ordinary \(index) · Secret 0 · Other 0 · Duplicates 0\n"
+            let expected = prefix + (index == 100 ? "100 confirmed" : "Ready for shortcut \(index+1) of 100")
+            var generation: Int?
+            while true {
+                guard before.current, let value = attribute(label,kAXValueAttribute) as? String else {
+                    return result("Lost target after \(index) requests")
+                }
+                if value.hasPrefix(expected) {
+                    generation = Int(value.components(separatedBy:" · generation ").last ?? "")
+                    break
+                }
+                guard ContinuousClock.now < deadline else { return result("Timeout after \(index) requests") }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow:0.005))
+            }
+            if index > 0 { latency.append(Double(DispatchTime.now().uptimeNanoseconds - sent) / 1e6) }
+            if index == 100 {
+                let t = latency.sorted()
+                return result(String(format:"100 confirmed · median %.2f ms · p95 %.2f ms",(t[49]+t[50])/2,t[94]))
+            }
+            // Pace the workload. Only an observed control change advances the test.
+            RunLoop.main.run(until: Date(timeIntervalSinceNow:0.1))
+            guard let down = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:true),
+                  let up = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:false),
+                  before.matches(0), before.current, generation == NSPasteboard.general.changeCount else { return result("Focus or clipboard changed after \(index) requests") }
+            sent = DispatchTime.now().uptimeNanoseconds
+            for event in [down,up] {
+                event.flags = .maskCommand
+                event.postToPid(before.pid)
+            }
+        }
+    }
+
+    private static func result(_ message: String) {
+        FileHandle.standardOutput.write(Data((message + "\n").utf8))
+        if !message.hasPrefix("100 confirmed") { exit(1) }
+    }
+}
+#endif

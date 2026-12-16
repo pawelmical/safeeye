@@ -7,7 +7,7 @@ swiftc -swift-version 6 -O SafeEyeCore/*.swift Tests/CoreChecks.swift -o .build/
 .build/core-checks "$@"
 swiftc -swift-version 6 SafeEyeTests/DeliveryCheck.swift scripts/test-delivery.swift -o .build/test-delivery
 .build/test-delivery
-if grep -nE '(^|[^[:alnum:]_])(NSLog|os_log|Logger|print|debugPrint|dump)[ (]' SafeEyeApp/*.swift Integrations/PasteGuard/*.swift SafeEyeCore/*.swift SafeEyeTests/*.swift; then
+if grep -nE '(^|[^[:alnum:]_])(NSLog|os_log|Logger|print|debugPrint|dump)[ (]' SafeEyeApp/*.swift Integrations/PasteGuard/*.swift SafeEyeCore/*.swift SafeEyeTests/*.swift SafeEyeReceiver/*.swift; then
     echo "Unexpected logging call"
     exit 1
 fi

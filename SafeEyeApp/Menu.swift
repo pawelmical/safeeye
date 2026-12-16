@@ -40,6 +40,7 @@ struct ControlMenu: View {
                     .toggleStyle(.switch)
             }
             Text("Paste Guard · \(service.message)").foregroundStyle(.secondary)
+            Text("Applies to selected apps only. Each paste requires a verified destination.").font(.caption)
             if !service.active && service.enabled {
                 HStack {
                     Button("Request or retry access") { service.requestAccess(); service.install() }
@@ -126,10 +127,11 @@ struct SettingsView: View {
     let secrets: Bool
     @State private var value = ""
     @State private var note = ""
-    private let known = ["com.openai.chat": "ChatGPT", "com.openai.codex": "Codex",
-                         "com.anthropic.claudefordesktop": "Claude", "com.apple.Terminal": "Terminal",
-                         "com.googlecode.iterm2": "iTerm2", "com.apple.Safari": "Safari",
-                         "com.google.Chrome": "Google Chrome"]
+    @State private var catalog: [AppCatalog.Entry] = []
+    private func refresh() {
+        let common = PasteGuard.defaults + ["com.apple.Terminal", "com.googlecode.iterm2", "com.apple.Safari", "com.google.Chrome"]
+        catalog = AppCatalog.entries(Set(service.apps + common))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -155,18 +157,38 @@ struct SettingsView: View {
                 Text("Check Command-V in selected apps").font(.headline)
                 Text("Experimental. Other paste methods and typing bypass the guard. If focus cannot be verified, the paste is cancelled.")
                 List {
-                    ForEach(Set(known.keys).union(service.apps).sorted(), id: \.self) { id in
-                        Toggle(known[id] ?? id, isOn: Binding(get: { service.apps.contains(id) }, set: { enabled in
+                    ForEach(catalog) { item in
+                        let id = item.id
+                        Toggle(isOn: Binding(get: { service.apps.contains(id) }, set: { enabled in
                             service.select(enabled ? service.apps + [id] : service.apps.filter { $0 != id })
-                        }))
+                        })) {
+                            HStack {
+                                if let url = item.urls.first {
+                                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                                        .resizable().frame(width: 24, height: 24)
+                                }
+                                VStack(alignment: .leading) {
+                                    Text(item.name)
+                                    Text(id).font(.caption).foregroundStyle(.secondary)
+                                    if item.urls.count > 1 { Text("All matching installations").font(.caption) }
+                                }
+                            }.help(item.urls.map(\.path).joined(separator: "\n"))
+                        }
                     }
                 }
+                .onAppear { refresh() }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in refresh() }
+                Button("Refresh applications") { refresh() }
                 Button("Add application…") {
                     let chooser = NSOpenPanel()
                     chooser.allowedContentTypes = [.application]
                     chooser.allowsMultipleSelection = false
-                    if chooser.runModal() == .OK, let url = chooser.url, let id = Bundle(url: url)?.bundleIdentifier,
-                       id != Bundle.main.bundleIdentifier { service.select(service.apps + [id]) }
+                    guard chooser.runModal() == .OK else { return }
+                    guard let url = chooser.url, let item = AppCatalog.record(url),
+                          item.id != Bundle.main.bundleIdentifier else { note = "Cannot identify this application"; return }
+                    service.select(service.apps + [item.id])
+                    note = "Selected " + item.name
+                    refresh()
                 }
             }
             Text(note).foregroundStyle(.secondary)
