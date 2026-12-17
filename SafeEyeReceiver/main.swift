@@ -83,9 +83,10 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         report("Ready")
         #if DEBUG
         let hold = CommandLine.arguments.contains("--arm-hold")
+        let sensitive = CommandLine.arguments.contains("--arm-sensitive")
         let extra = CommandLine.arguments.contains("--arm-extra")
         let everyday = CommandLine.arguments.contains("--arm-mixed")
-        if hold || extra || everyday || CommandLine.arguments.contains("--arm-series") {
+        if hold || sensitive || extra || everyday || CommandLine.arguments.contains("--arm-series") {
             Task { @MainActor in
                 let deadline = ContinuousClock.now + .seconds(3)
                 while !NSApp.isActive || !windows[0].isKeyWindow || fields[0].currentEditor() == nil
@@ -93,7 +94,11 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                     guard ContinuousClock.now < deadline else { fail("Activation timeout"); return }
                     try? await Task.sleep(for:.milliseconds(25))
                 }
-                if extra {
+                if sensitive {
+                    let types = ["public.utf8-plain-text":Data(marker.utf8),"org.example.extra":Data([1])]
+                    guard let version = Fixture.write(.general,types:types) else { fail("Fixture unavailable"); return }
+                    report("Ready for sensitive continuation · generation \(version)")
+                } else if extra {
                     guard fields[0].currentEditor() === windows[0].firstResponder,
                           let version = writeExtra() else { fail("Fixture unavailable"); return }
                     report("Ready for plain continuation · generation \(version)")

@@ -1,3 +1,29 @@
+# Warning continuation · 17 December 2026
+
+Local changes on 49b3336. The Debug driver pressed real warning buttons
+with AXPress and checked the independent receiver's edit counters. A
+directed shortcut and AXPress do not establish physical mouse or keyboard
+behavior in other apps. The existing Release stayed running with its
+normal scope. The additional Debug guard was scoped to the receiver.
+
+| Attempts | Observation |
+|---|---|
+| 1–4 | One focus or clipboard change, two unavailable targets, one failed warning lookup. The driver now checks both button title and description. |
+| 5–6 | Before production changes, Continue Once and Continue as Plain Text each resulted in one expected edit. |
+| 7 | With a flagged UTF-8 fixture and opaque extra type the old guard held the paste. The driver found the destination and panel but no sensitive text action. |
+| 8–10 | After the fix, Paste Sensitive Text Once, Continue Once and Continue as Plain Text each had one hold, one button decision, one request and one expected edit. No other or duplicate edits at acknowledgment. |
+| 11–13 | Two interruptions before posting. Cancel then recorded an explicit cancellation, no replay and unchanged receiver counters and generation for 22 seconds. |
+| 14–22 | After UTF-16 hardening and activation feedback, two pre-post changes, four unarmed receivers, one unavailable target, one failed destination check and one interrupted mixed series after three requests. Two replay requests were recorded in that series. No successful final live rerun. |
+
+The new restricted-extraction checks exposed an odd-length UTF-16
+alternative that could still permit original replay. Explicit length
+validation fixed that failure. The full Stage A script passed, including
+the new panel checks, 237 everyday cases, 248 scanner cases and 33
+transaction scenarios. Both apps built and passed strict signature
+verification in Debug and Release. Manual testing in real clients and a
+stable final receiver run remain open. No confirmed cause for a failed
+physical click in the user's client.
+
 # Everyday pasting · 17 December 2026
 
 Local working tree based on 09c2a47, macOS 27.2.1 arm64, Xcode 27.3,

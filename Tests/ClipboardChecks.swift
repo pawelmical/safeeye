@@ -67,6 +67,39 @@ struct ClipboardChecks {
         await check("split RTF secret",["public.utf8-plain-text":plain,"public.rtf":Data(hidden.utf8)],.block)
         await check("opaque alongside plain",["public.utf8-plain-text":plain,"org.example.opaque":Data()],.review,replay:false)
         await check("opaque alongside secret",["public.utf8-plain-text":token,"org.example.opaque":Data()],.block,replay:false)
+        let mixedSecret = ClipboardSnapshot(version:1,items:[["public.utf8-plain-text":token,"org.example.opaque":Data()]])
+        let markupWarning = ClipboardSnapshot(version:1,items:[["public.utf8-plain-text":plain,
+            "public.html":Data("<div data-token=\"word\">safe</div>".utf8)]])
+        let extraOnly = await markupWarning.inspect(vault:v,ai:false)
+        guard let extraOnly, !extraOnly.original, extraOnly.finding.verdict == .block,
+              extraOnly.plainCopy == nil, extraOnly.sensitivePaste == nil,
+              extraOnly.textOnlyPaste == markupWarning.stamp else {
+            print("FAIL only Cancel when unverified markup triggers the warning")
+            exit(1)
+        }
+        let explicit = await mixedSecret.inspect(vault:v,ai:false)
+        precondition(explicit?.finding.verdict == .block && explicit?.original == false
+                     && explicit?.plainCopy == nil && explicit?.sensitivePaste == mixedSecret.stamp)
+        for (index,formats) in [
+            ["public.utf8-plain-text":token,"org.nspasteboard.ConcealedType":Data()],
+            ["public.utf8-plain-text":token,"org.nspasteboard.TransientType":Data()],
+            ["public.utf8-plain-text":token,"public.utf16-plain-text":Data([1])],
+            ["public.utf8-plain-text":token,"public.html":Data("<b>other</b>".utf8),"org.example.extra":Data()],
+            ["public.utf8-plain-text":plain,"public.html":token,"org.example.extra":Data()]
+        ].enumerated() {
+            let decision = await ClipboardSnapshot(version:2,items:[formats]).inspect(vault:v,ai:false)
+            guard let decision, decision.finding.verdict == .block, decision.sensitivePaste == nil,
+                  decision.plainCopy == nil, !decision.original,
+                  (decision.textOnlyPaste != nil) == (index == 4) else {
+                print("FAIL restricted extraction",index,"original",decision?.original == true,
+                      "sensitive",decision?.sensitivePaste != nil)
+                exit(1)
+            }
+        }
+        let multi = ClipboardSnapshot(version:3,items:[["public.utf8-plain-text":token],["org.other":Data()]])
+        let multiple = await multi.inspect(vault:v,ai:false)
+        precondition(multiple?.sensitivePaste == nil && multiple?.original == false)
+        print("PASS separate sensitive approval and six restricted extractions")
         for item in [
             ["public.utf8-plain-text":plain,"org.nspasteboard.ConcealedType":Data()],
             ["public.utf8-plain-text":Data("password=changeme".utf8),"org.example.extra":Data()],

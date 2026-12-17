@@ -37,8 +37,10 @@ final class PasteGuard: ObservableObject {
         switch text {
         case "Unable to verify destination":
             hint = "SafeEye couldn’t confirm the text field. Click it and press ⌘V again."
-        case "Paste cancelled · focus changed":
+        case "Paste cancelled · focus changed", "Paste cancelled · application changed":
             hint = "The destination changed. Check the text field and press ⌘V again."
+        case "Paste cancelled · other input":
+            hint = "Another click or keystroke interrupted the paste. Press ⌘V to try again."
         case "Incomplete scan · paste cancelled":
             hint = "Copy a smaller selection as plain text and try again."
         case "Plain text copied":
@@ -273,7 +275,9 @@ final class PasteGuard: ObservableObject {
     }
 
     private func attach(attempt: Int = 0) {
+        let interrupted = policy.pending != nil
         detach()
+        if interrupted { feedback("Paste cancelled · application changed") }
         report("Tap ready · destination checked per paste")
         guard active, let app = NSWorkspace.shared.frontmostApplication,
               apps.contains(app.bundleIdentifier ?? "") else { return }
@@ -351,13 +355,15 @@ final class PasteGuard: ObservableObject {
         guard type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 9,
               event.flags.intersection([.maskCommand,.maskAlternate,.maskControl,.maskShift]) == .maskCommand
         else {
-            if policy.pending != nil && (type == .keyDown || !warning.contains(event.location)) {
+            let panelClick = type == .leftMouseDown && policy.phase == .awaitingDecision
+                && warning.contains(event.unflippedLocation)
+            if policy.pending != nil && !panelClick {
                 abort("Paste cancelled · other input")
             }
             // Some editors never send a focus notification after a click.
             // Defer all AX work until the mouse event reaches the app.
             if type == .leftMouseDown, policy.pending == nil, let app = watch.app,
-               app.isActive, !warning.contains(event.location) {
+               app.isActive, !panelClick {
                 watch.changed(afterClick:true)
             }
             return false
@@ -453,9 +459,14 @@ final class PasteGuard: ObservableObject {
     private func finish(_ choice: Warning.Choice, _ target: DestinationSnapshot, _ stamp: ClipboardSnapshot.Stamp,
                         _ id: UInt64, _ start: UInt64, assessment: ClipboardSnapshot.Assessment) {
         guard policy.pending == id else { return }
-        let permitted = choice == .plain || choice == .pastePlain
-            ? assessment.plainCopy == stamp && assessment.finding.verdict == .review
-            : assessment.original && stamp.canReplay
+        let permitted = switch choice {
+        case .cancel: false
+        case .plain, .pastePlain: assessment.plainCopy == stamp && assessment.finding.verdict == .review
+        case .pasteSensitive: assessment.sensitivePaste == stamp && !assessment.original && assessment.finding.verdict != .allow
+        case .discardAlternate: assessment.textOnlyPaste == stamp && !assessment.original && assessment.finding.verdict != .allow
+        case .allow, .redact: assessment.original && stamp.canReplay
+        }
+        if metrics && policy.phase == .awaitingDecision { diagnostic(choice == .cancel ? "Cancel selected" : "Decision selected") }
         guard choice != .cancel, permitted, policy.advance(id,.validating,epoch:watch.epoch) else {
             abort("Paste cancelled"); return
         }
@@ -478,9 +489,14 @@ final class PasteGuard: ObservableObject {
         measure("validation",checking)
         guard board.changeCount == stamp.version else { abort("Clipboard changed · paste cancelled"); return }
         var delivery = stamp
-        if choice == .pastePlain {
+        if choice == .pastePlain || choice == .pasteSensitive || choice == .discardAlternate {
+            let authorization = switch choice {
+            case .pasteSensitive: assessment.sensitivePaste
+            case .discardAlternate: assessment.textOnlyPaste
+            default: assessment.plainCopy
+            }
             guard policy.advance(id,.replacingPlain,epoch:watch.epoch),
-                  let replacement = current.replaceWithPlain(on:board,authorized:assessment.plainCopy) else {
+                  let replacement = current.replaceWithPlain(on:board,authorized:authorization) else {
                 abort("Plain text replacement failed"); return
             }
             // Check the exact approved bytes in the new generation, then

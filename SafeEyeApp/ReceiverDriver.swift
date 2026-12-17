@@ -3,15 +3,18 @@ import AppKit
 import ApplicationServices
 
 // Separate, explicitly launched Debug process. No scanner, guard or clipboard content read.
-// Read only the test receiver's status label. Never query a text input value.
+// Read the receiver status and test warning buttons. Never query a text input value.
 @MainActor
 enum ReceiverDriver {
     static func run() {
         let negative = CommandLine.arguments.contains("--expect-delivery")
         let plain = CommandLine.arguments.contains("--check-plain")
+        let sensitive = CommandLine.arguments.contains("--check-sensitive")
         let once = CommandLine.arguments.contains("--check-once")
-        let hold = negative || plain || once || CommandLine.arguments.contains("--check-hold")
-        let initial = plain ? "Ready for plain continuation" : hold ? "Ready for hold" : "Ready for shortcut 1 of 100"
+        let cancel = CommandLine.arguments.contains("--check-cancel")
+        let hold = negative || plain || once || sensitive || cancel || CommandLine.arguments.contains("--check-hold")
+        let initial = sensitive ? "Ready for sensitive continuation" :
+            plain ? "Ready for plain continuation" : hold ? "Ready for hold" : "Ready for shortcut 1 of 100"
         let path = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("SafeEyeReceiver.app")
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess(),
               let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "pl.safeeye.receiver",
@@ -40,6 +43,50 @@ enum ReceiverDriver {
             return nil
         }
         guard let label = readyLabel() else { return result("Receiver not armed") }
+        // Optional UI integration check. AXPress goes through the real panel,
+        // never the transaction callback. Restrict it to a sibling Debug build
+        // and a still-armed, frontmost fixture in the same generation.
+        func pressWarning(_ pid: pid_t, generation: Int, status: String) -> Bool {
+            guard let guardApp = NSRunningApplication(processIdentifier:pid),
+                  guardApp.bundleURL?.standardizedFileURL.path == Bundle.main.bundleURL.standardizedFileURL.path,
+                  pid != getpid() else { return false }
+            let root = AXUIElementCreateApplication(pid)
+            let title = sensitive ? "Paste Sensitive Text Once" : cancel ? "Cancel" : plain ? "Continue as Plain Text" : "Continue Once"
+            let limit = ContinuousClock.now + .seconds(3)
+            var sawWindow = false, sawTarget = false, sawButton = false
+            while before.current && !guardApp.isTerminated && ContinuousClock.now < limit {
+                let windows = attribute(root,kAXWindowsAttribute) as? [AXUIElement] ?? []
+                for window in windows where attribute(window,kAXTitleAttribute) as? String == "SafeEye" {
+                    sawWindow = true
+                    var queue = [window]
+                    var button: AXUIElement?
+                    var destination = false
+                    for _ in 0..<64 {
+                        guard let item = queue.popLast() else { break }
+                        let role = attribute(item,kAXRoleAttribute) as? String
+                        if role == kAXStaticTextRole,
+                           (attribute(item,kAXValueAttribute) as? String)?.hasSuffix(" · SafeEyeReceiver") == true {
+                            destination = true
+                        }
+                        if role == kAXButtonRole, attribute(item,kAXTitleAttribute) as? String == title ||
+                            attribute(item,kAXDescriptionAttribute) as? String == title {
+                            button = item
+                        }
+                        queue += attribute(item,kAXChildrenAttribute) as? [AXUIElement] ?? []
+                    }
+                    sawTarget = sawTarget || destination
+                    sawButton = sawButton || button != nil
+                    if destination, let button {
+                        guard before.matches(0), attribute(label,kAXValueAttribute) as? String == status,
+                              generation == NSPasteboard.general.changeCount else { return false }
+                        return AXUIElementPerformAction(button,kAXPressAction as CFString) == .success
+                    }
+                }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow:0.03))
+            }
+            result("Warning unavailable · window \(sawWindow) destination \(sawTarget) button \(sawButton)")
+            return false
+        }
         var sent = DispatchTime.now().uptimeNanoseconds
         var latency = [Double]()
         for index in 0...100 {
@@ -74,7 +121,13 @@ enum ReceiverDriver {
                 event.postToPid(before.pid)
             }
             if hold {
-                if negative || once || plain {
+                if let index = CommandLine.arguments.firstIndex(of:"--exercise-warning") {
+                    guard !negative, once || plain || sensitive || cancel, index+1 < CommandLine.arguments.count,
+                          let pid = pid_t(CommandLine.arguments[index+1]),
+                          pressWarning(pid,generation:generation,status:expected+" · generation "+String(generation))
+                    else { return result("Test warning unavailable") }
+                }
+                if negative || once || plain || sensitive {
                     let until = ContinuousClock.now + .seconds(negative ? 3 : 22)
                     let counts = plain ? "Ordinary 1 · Secret 0" : "Ordinary 0 · Secret 1"
                     while ContinuousClock.now < until {
@@ -82,7 +135,7 @@ enum ReceiverDriver {
                             return result("Control interrupted")
                         }
                         if value == counts + " · Other 0 · Duplicates 0\nControl changed" {
-                            guard before.matches(0), plain == (generation != NSPasteboard.general.changeCount)
+                            guard before.matches(0), (plain || sensitive) == (generation != NSPasteboard.general.changeCount)
                             else { return result("Control generation or focus mismatch") }
                             return result(negative ? "Negative control confirmed" : "Delivery confirmed · verify guard decision separately")
                         }
