@@ -35,6 +35,7 @@ struct ControlMenu: View {
     @State private var loginError = false
 
     private var state: String { service.status.rawValue }
+    private static let buildDate = try? Bundle.main.executableURL?.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -86,6 +87,10 @@ struct ControlMenu: View {
                 Spacer()
                 Button("Quit SafeEye") { NSApp.terminate(nil) }.keyboardShortcut("q")
             }.controlSize(.small)
+            if let date = Self.buildDate {
+                Text("Build · \(date.formatted(date:.abbreviated,time:.standard))")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
         }
         .padding(16).frame(width: 384)
         .onAppear { login = SMAppService.mainApp.status }

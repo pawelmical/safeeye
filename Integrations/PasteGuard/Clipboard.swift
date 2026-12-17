@@ -19,6 +19,12 @@ struct ClipboardSnapshot: Sendable {
         let original: Bool
         // Only a stamp crosses the decision UI, never the clipboard text.
         var plainCopy: Stamp? = nil
+        // Distinct from a clean copy. This only authorizes the explicitly
+        // labelled one-time paste action after a credential warning.
+        var sensitivePaste: Stamp? = nil
+        // A finding confined to a discarded representation must never
+        // authorize replay of the original or copying a flagged value.
+        var textOnlyPaste: Stamp? = nil
     }
     private struct Candidate: Sendable {
         let text: String
@@ -93,7 +99,10 @@ struct ClipboardSnapshot: Sendable {
                     }
                     continue
                 }
-                if key == "public.utf16-external-plain-text" && !bytes.starts(with:[0xff,0xfe]) && !bytes.starts(with:[0xfe,0xff]) ||
+                // Foundation can discard a final unpaired byte. Do not grant
+                // either kind of replay for a truncated text alternative.
+                if key.hasPrefix("public.utf16-") && !bytes.count.isMultiple(of:2) ||
+                   key == "public.utf16-external-plain-text" && !bytes.starts(with:[0xff,0xfe]) && !bytes.starts(with:[0xfe,0xff]) ||
                    key == "public.utf16-plain-text" && bytes.starts(with:[0xfe,0xff]) {
                     complete = false
                     mayCopy = false
@@ -170,7 +179,16 @@ struct ClipboardSnapshot: Sendable {
         var canExtract = plainCopyText != nil
         var scans = [Candidate]()
         var blocked: (Finding,Source)?
+        var plainFlagged = false
+        var plainChecked = false
+        var plainNeedsDecision = false
         func record(_ finding: Finding, _ source: Source) {
+            if source == .plain {
+                plainChecked = true
+                if finding.verdict != .allow { plainNeedsDecision = true }
+            }
+            if source == .plain && finding.verdict != .allow && finding.method != "Scan limit"
+                && finding.method != "Size limit" { plainFlagged = true }
             switch finding.verdict {
             case .block: blocked = blocked ?? (finding,source)
             case .review: pending = pending ?? (finding,source)
@@ -224,23 +242,28 @@ struct ClipboardSnapshot: Sendable {
                 original = false
                 canExtract = false
             }
+            let linkSource: Source = item.source == .plain ? .plain : .link
             if links.userInfo {
-                record(Finding(verdict:.block,category:"URL credentials",method:"Link inspection"),.link)
+                record(Finding(verdict:.block,category:"URL credentials",method:"Link inspection"),linkSource)
             }
             if links.sensitiveParameter {
-                record(Finding(verdict:.review,category:"Possible URL credential",method:"Link inspection"),.link)
+                record(Finding(verdict:.review,category:"Possible URL credential",method:"Link inspection"),linkSource)
             }
             for decoded in links.decoded {
                 guard !Task.isCancelled else { return nil }
-                record(Scanner.scan(decoded,vault:vault),standalone ? item.source : .link)
+                record(Scanner.scan(decoded,vault:vault),standalone ? item.source : linkSource)
             }
             record(Scanner.scan(item.text,vault:vault),item.source)
         }
         guard !Task.isCancelled else { return nil }
-        if let (finding,source) = blocked { return Assessment(finding:finding,source:source,original:original) }
+        let sensitive = !original && canExtract && plainFlagged ? stamp : nil
+        let textOnly = !original && canExtract && plainChecked && !plainNeedsDecision ? stamp : nil
+        if let (finding,source) = blocked {
+            return Assessment(finding:finding,source:source,original:original,sensitivePaste:sensitive,textOnlyPaste:textOnly)
+        }
         if let (finding,source) = pending {
             let result = await Intelligence.refine(finding,enabled:ai)
-            return Assessment(finding:result,source:source,original:original)
+            return Assessment(finding:result,source:source,original:original,sensitivePaste:sensitive,textOnlyPaste:textOnly)
         }
         if let issue {
             return Assessment(finding:Finding(verdict:.review,category:issue,method:"Clipboard inspection"),

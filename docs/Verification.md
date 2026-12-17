@@ -146,6 +146,15 @@ front. Only use these flags with the synthetic fixtures.
 | `--arm-hold` | `--check-hold` | Guard held a paste, no edit for 22 seconds, check actual cancellation reason |
 | `--arm-hold` | `--check-once` | Click Continue Once on the receiver warning, one request and one secret received |
 | `--arm-extra` | `--check-plain` | Click Continue as Plain Text, one request, a new generation and one ordinary delivery |
+| `--arm-sensitive` | `--check-sensitive` | Click Paste Sensitive Text Once, one request, a new generation and one synthetic secret edit |
+| `--arm-hold` | `--check-cancel` | Click Cancel, check the cancel decision and 22 seconds with no edit |
+
+For these last four button cases, append `--exercise-warning <guard-pid>`
+to the Debug driver arguments to press the real button using AXPress. Use
+only the matching Debug guard process scoped to the sibling test receiver.
+Require a hold, a decision, the expected number of requests and the
+receiver result. Check driver stdout directly, since open can exit zero
+even when the driver fails. AXPress does not test physical mouse routing.
 
 Use Extra format to repeat manually. Copy Plain Text must leave the field
 unchanged until another shortcut. Cancel must leave both field and clipboard

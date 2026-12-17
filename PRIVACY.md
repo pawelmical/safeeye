@@ -13,6 +13,8 @@ clipboard utilities or Universal Clipboard. The original clipboard persists
 after blocking. Copy Redacted Text overwrites it with a single placeholder.
 Copy Plain Text and Continue as Plain Text explicitly replace the clipboard
 with the checked text only. Continue also requests a paste after revalidation.
+Paste Sensitive Text Once explicitly does the same with flagged, unredacted
+text, including potential secrets. The text remains on the clipboard.
 This can make it available to other clipboard utilities. SafeEye suppresses
 this option for recognized privacy markers. It cannot recognize every custom marker.
 
@@ -28,7 +30,9 @@ the scanner goes to Apple's on-device SystemLanguageModel. There are no tools
 or cloud fallbacks. The manual report template contains no diagnostics.
 The optional receiver test overwrites the clipboard with synthetic samples
 and shows counters in two native windows. The separate Debug driver reads the
-receiver status label and clipboard version. Debug --metrics writes fixed
+receiver status label and clipboard version. The opt-in Debug warning test
+also checks the sibling guard's warning controls and activates a button
+through Accessibility for the armed synthetic fixture. Debug --metrics writes fixed
 operational messages and timing summaries to stdout. Only enable it for tests.
 AX observers examine foreground focus identity and roles in selected apps.
 If the field is unavailable and the app reports its manual accessibility

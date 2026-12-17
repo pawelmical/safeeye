@@ -48,11 +48,19 @@ unreadable data prevent replay. This can interrupt ordinary rich, file or image
 pastes. Providers may stall or allocate memory before byte limits can be checked.
 
 When extra formats prevent replay, one nonempty, checked UTF-8 item may
-be extracted. Known conflicts, failed text decoding, recognized privacy
-markers and suspicious findings prevent extraction. The source attribution
+be extracted. Known conflicts, failed text decoding (including truncated
+UTF-16), and recognized privacy markers prevent extraction. Suspicious
+findings disable both ordinary plain text actions. A credential warning
+on the plain text itself can instead offer Paste Sensitive Text Once.
+This explicit action shares the unredacted plain text, never an opaque
+alternative. A finding only in an alternate representation does not grant
+this option. If the warning is confined to a discarded representation,
+Continue as Plain Text can separately authorize only a checked, unambiguous
+UTF-8 item with an ALLOW verdict. This cannot replay the flagged format.
+The source attribution
 type org.nspasteboard.source is discarded only on explicit extraction.
 The guard validates the original destination and clipboard before replacing
-the data. Copy Plain Text stops there. Continue as Plain Text also requires
+the data. Copy Plain Text stops there. Both plain paste actions require
 the exact expected bytes as the only representation, a new generation,
 a matching digest and another destination check before requesting a paste.
 The original is never restored, even on failure. The check, clear, write

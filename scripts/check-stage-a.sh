@@ -11,6 +11,8 @@ swiftc -parse-as-library -swift-version 6 Tests/IdentityChecks.swift Integration
 .build/identity
 swiftc -swift-version 6 -O SafeEyeCore/*.swift Integrations/PasteGuard/Clipboard.swift Tests/ClipboardChecks.swift -o .build/clip-a
 .build/clip-a --native
+swiftc -swift-version 6 SafeEyeCore/*.swift Integrations/PasteGuard/Clipboard.swift SafeEyeApp/Warning.swift Tests/WarningChecks.swift -o .build/warning-checks
+.build/warning-checks
 swiftc -swift-version 6 -O SafeEyeCore/*.swift Integrations/PasteGuard/Clipboard.swift Tests/EverydayChecks.swift -o .build/everyday
 .build/everyday
 swiftc -swift-version 6 Integrations/PasteGuard/Destination.swift Tests/DestinationChecks.swift -o .build/destination

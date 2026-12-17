@@ -44,6 +44,12 @@ your Mac. See the [test record](docs/Results.md) for failed attempts and limitat
 - **Continue as Plain Text** discards other formats, replaces your clipboard
   with the checked text and requests one paste. **Copy Plain Text** only
   replaces the clipboard. Neither option restores the previous contents.
+  When only another format triggered a warning, Continue as Plain Text
+  discards it and sends only the independently checked text.
+- **Paste Sensitive Text Once** appears when the text itself was flagged
+  and extra formats prevent the normal paste. This sends the **unredacted**
+  text to the indicated app and replaces the clipboard. Choose Cancel unless
+  you intend to share that text. Some combinations allow only cancellation.
 - A local synthetic receiver for delivery testing.
 
 ## How it works

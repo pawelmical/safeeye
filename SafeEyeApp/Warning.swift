@@ -1,19 +1,30 @@
 import SwiftUI
 
+// Keep the editor as the keyboard destination even on the first click.
+private final class DecisionPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class DecisionView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 @MainActor
 final class Warning {
-    enum Choice { case cancel, allow, redact, plain, pastePlain }
+    enum Choice { case cancel, allow, redact, plain, pastePlain, pasteSensitive, discardAlternate }
     private var panel: NSPanel?
     func contains(_ point: CGPoint) -> Bool {
-        guard let panel, let screen = NSScreen.screens.first else { return false }
-        return panel.frame.contains(CGPoint(x:point.x,y:screen.frame.maxY-point.y))
+        guard let panel, panel.isVisible else { return false }
+        return panel.frame.contains(point)
     }
     private var answer: ((Choice) -> Void)?
     func dismiss(_ choice: Choice = .cancel) {
-        panel?.orderOut(nil)
-        panel = nil
         let callback = answer
         answer = nil
+        let window = panel
+        panel = nil
+        window?.orderOut(nil)
         callback?(choice)
     }
 
@@ -25,9 +36,11 @@ final class Warning {
         let canCopyPlain = assessment.plainCopy != nil
         let blocked = finding.verdict == .block
         let title = canCopyPlain ? "Paste as plain text?" : blocked ? "Sensitive data detected" : "Paste needs review"
-        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 260),
+        let window = DecisionPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 260),
                              styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
         window.title = "SafeEye"
+        window.becomesKeyOnlyIfNeeded = true
+        window.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
         window.level = .floating
         window.hidesOnDeactivate = false
         window.isRestorable = false
@@ -35,11 +48,15 @@ final class Warning {
             guard let self, let window, self.panel === window else { return }
             self.dismiss(choice)
         }
-        let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 12) {
+        let host = DecisionView(rootView: VStack(alignment: .leading, spacing: 12) {
             Label(title, systemImage: canCopyPlain ? "doc.plaintext" : "exclamationmark.shield").font(.title2.bold())
             Text("\(finding.category) · \(app)").bold().lineLimit(2)
             Text("\(finding.method) · \(assessment.source.rawValue)").foregroundStyle(.secondary)
-            if canCopyPlain {
+            if assessment.textOnlyPaste != nil {
+                Text("Another format triggered this warning. The plain text passed inspection. Continuing replaces the clipboard with that text only and pastes it once.")
+            } else if assessment.sensitivePaste != nil {
+                Text("The text may contain a credential. Continuing replaces your clipboard with plain text, including the potential credential, and pastes it once. Other formats will be discarded.")
+            } else if canCopyPlain {
                 Text("SafeEye checked the text but couldn’t verify every format. Both options replace the clipboard with plain text. Continue also pastes it once.")
             } else if assessment.original {
                 Text(blocked ? "This paste may contain a credential. Continue only if you intend to share it." : "Check the content before continuing.")
@@ -50,7 +67,11 @@ final class Warning {
             HStack {
                 Button("Cancel") { respond(.cancel) }
                 Spacer()
-                if assessment.original {
+                if assessment.textOnlyPaste != nil {
+                    Button("Continue as Plain Text") { respond(.discardAlternate) }
+                } else if assessment.sensitivePaste != nil {
+                    Button("Paste Sensitive Text Once",role:.destructive) { respond(.pasteSensitive) }
+                } else if assessment.original {
                     if blocked { Button("Copy Redacted Text") { respond(.redact) } }
                     Button("Continue Once") { respond(.allow) }
                 } else if canCopyPlain {
