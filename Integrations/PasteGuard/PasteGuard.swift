@@ -24,6 +24,7 @@ final class PasteGuard: ObservableObject {
     @Published private(set) var selectedApp: String?
     @Published private(set) var verified = false
     @Published private(set) var lastAction = "No paste checked yet"
+    @Published private(set) var lastReason: String?
 
     var status: GuardStatus {
         .resolve(enabled:enabled,live:active,selected:selectedApp != nil,verified:verified)
@@ -42,6 +43,8 @@ final class PasteGuard: ObservableObject {
             hint = "Copy a smaller selection as plain text and try again."
         case "Plain text copied":
             hint = "Formatting removed. Press ⌘V again to check and paste the text."
+        case "Plain text replacement failed", "Paste cancelled · plain text or destination changed":
+            hint = "Check your clipboard and the destination before trying again."
         case "Clipboard changed · paste cancelled":
             hint = "The clipboard changed. Check what you copied before retrying."
         case "Paste cancelled · timeout":
@@ -432,7 +435,7 @@ final class PasteGuard: ObservableObject {
         scanned += 1
         let stamp = snapshot.stamp
         let finish: (Warning.Choice) -> Void = { [weak self] choice in
-            self?.finish(choice,target,stamp,id,start,plainCopy:assessment.plainCopy)
+            self?.finish(choice,target,stamp,id,start,assessment:assessment)
         }
         guard NSPasteboard.general.changeCount == version else { abort("Clipboard changed · paste cancelled"); return }
         if finding.verdict == .allow { finish(.allow); return }
@@ -440,16 +443,19 @@ final class PasteGuard: ObservableObject {
             abort("Paste cancelled · destination or timeout"); return
         }
         outcome.hold(finding)
+        lastReason = finding.category + " · " + assessment.source.rawValue
+        lastAction = "Paste held"
         report("Paste held · " + finding.category)
         expire(id)
-        warning.show(finding,app:target.app.localizedName ?? target.bundle,complete:stamp.canReplay,
-                     canCopyPlain:assessment.plainCopy != nil,completion:finish)
+        warning.show(assessment,app:target.app.localizedName ?? target.bundle,completion:finish)
     }
 
     private func finish(_ choice: Warning.Choice, _ target: DestinationSnapshot, _ stamp: ClipboardSnapshot.Stamp,
-                        _ id: UInt64, _ start: UInt64, plainCopy: ClipboardSnapshot.Stamp?) {
+                        _ id: UInt64, _ start: UInt64, assessment: ClipboardSnapshot.Assessment) {
         guard policy.pending == id else { return }
-        let permitted = choice == .plain ? plainCopy == stamp : stamp.canReplay
+        let permitted = choice == .plain || choice == .pastePlain
+            ? assessment.plainCopy == stamp && assessment.finding.verdict == .review
+            : assessment.original && stamp.canReplay
         guard choice != .cancel, permitted, policy.advance(id,.validating,epoch:watch.epoch) else {
             abort("Paste cancelled"); return
         }
@@ -471,12 +477,28 @@ final class PasteGuard: ObservableObject {
         }
         measure("validation",checking)
         guard board.changeCount == stamp.version else { abort("Clipboard changed · paste cancelled"); return }
+        var delivery = stamp
+        if choice == .pastePlain {
+            guard policy.advance(id,.replacingPlain,epoch:watch.epoch),
+                  let replacement = current.replaceWithPlain(on:board,authorized:assessment.plainCopy) else {
+                abort("Plain text replacement failed"); return
+            }
+            // Check the exact approved bytes in the new generation, then
+            // recheck the original destination. Never retry with rich data.
+            guard policy.advance(id,.validating,epoch:watch.epoch),
+                  verify(target), policy.pending == id,
+                  let latest = try? ClipboardSnapshot.capture(board,version:replacement.version),
+                  latest.stamp == replacement else {
+                abort("Paste cancelled · plain text or destination changed"); return
+            }
+            delivery = replacement
+        }
         if choice == .plain || choice == .redact {
             guard policy.advance(id,.finished,epoch:watch.epoch) else { abort("Paste cancelled"); return }
             expiry?.cancel()
             account(released:false)
             if choice == .plain {
-                feedback(current.copyPlain(to:board,authorized:plainCopy) ? "Plain text copied" : "Copy failed")
+                feedback(current.copyPlain(to:board,authorized:assessment.plainCopy) ? "Plain text copied" : "Copy failed")
                 return
             }
             let generation = board.clearContents()
@@ -493,9 +515,10 @@ final class PasteGuard: ObservableObject {
             event.flags = .maskCommand
             event.setIntegerValueField(.eventSourceUserData,value:tag)
         }
-        guard target.current, board.changeCount == stamp.version, policy.advance(id,.replaying,epoch:watch.epoch)
+        guard ready, authorized, target.current, board.changeCount == delivery.version,
+              policy.advance(id,.replaying,epoch:watch.epoch)
         else { abort("Paste cancelled"); return }
-        permit = (id,tag,target,stamp.version)
+        permit = (id,tag,target,delivery.version)
         expire(id)
         down.postToPid(target.pid)
         up.postToPid(target.pid)

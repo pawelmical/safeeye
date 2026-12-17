@@ -59,6 +59,10 @@ enum Assignment {
     private static let shortWord = compile(#"^(?:[a-z]{1,15}|[A-Z][a-z]{1,14})$"#)
     private static let proseTerms: Set<String> = ["authentication", "authorization", "auth", "token", "tokens",
         "scheme", "schemes", "header", "headers", "credential", "credentials", "format", "prefix", "type", "string"]
+    // Narrow documentation grammar. A sentence-shaped suffix alone cannot
+    // excuse an arbitrary first word, quoted literal, shell value or URL.
+    private static let instructions = compile(
+        #"(?i)^(?:use (?:a |the |your )?(?:password manager|settings page|environment variable)|(?:see|check|open) (?:the |your )?(?:settings(?: page)?|documentation|docs)|used (?:for (?:parsing|testing|authentication|authorization)|to (?:parse|authenticate|authorize))|bearer tokens (?:are|can be) (?:optional|required|used for authentication))[.!]?$"#)
 
     // MARK: Local syntax evidence
 
@@ -288,6 +292,12 @@ enum Assignment {
     }
 
     private static func unquotedValue(_ value: String, end: End, _ site: Site) -> ValueClass {
+        if site.colon, site.spaced, !site.structured, site.enclosing == 0,
+           end == .line, full(instructions,value) { return .harmless }
+        if site.colon, site.openBrackets, site.enclosing == 0,
+           value.contains("."), full(reference,value), mirrors(value,site.key) {
+            return .harmless
+        }
         if site.key.lowercased() == "authorization", let rest = afterScheme(value) {
             guard let rest else { return .harmless }
             if let first = rest.utf16.first, [34, 39, 96].contains(first) { return .literal }

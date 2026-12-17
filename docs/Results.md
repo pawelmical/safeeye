@@ -1,3 +1,71 @@
+# Everyday pasting · 17 December 2026
+
+Local working tree based on 09c2a47, macOS 27.2.1 arm64, Xcode 27.3,
+Swift 6 language mode. **Manual verification still required before merge.**
+No live client drafts were inspected or sent.
+
+## What changed
+
+The original scanner passed its existing 248 cases. The new, deliberately
+failure-oriented clipboard corpus initially matched 80 of 220 expectations.
+The first representation changes matched 190. In six unsupported HTML
+cases the expected review was retained and the expected action was corrected
+to permit explicit extraction of the independently checked plain text.
+The prose and code changes brought this set to 220. Additional cases exposed
+three unnecessary reviews of UTF-8 fragments and three automatic approvals
+of short or boolean-like credential parameters. The final corpus matched
+237/237, plus a separate registered fingerprint in raw markup. This corpus
+does not estimate the frequency of false alarms in everyday use.
+
+The full Stage A script passed in the desktop session, including 125 core
+assertions, 248 scanner cases, 121 delivery-accounting sequences, 33 policy
+scenarios, private AppKit pasteboard checks and five receiver layouts.
+The first restricted run hit a stale module cache with two path casings.
+The scripts now use a separate cache. A restricted private pasteboard
+write and restricted signing attempt failed. Both worked in the desktop
+session. Both targets built in Debug and Release with Apple Development
+and passed strict signature verification. Xcode skipped App Intents metadata.
+
+## Directed Debug runs
+
+Each mixed series cycled through five formats, 20 times each. The driver
+checked receiver counters after edits, including the final count. Each series
+had 100 guard requests, 200 process shortcuts including replays, 100 edits in
+field A and zero secret, other or duplicate deliveries. No missing edits or
+timeouts occurred in the three series. Initial AX readiness was transient.
+
+| Run | Confirmed | Driver acknowledgment median / p95, ms |
+|---|---:|---:|
+| Initial | 100/100 | 39.90 / 49.65 |
+| After additional URL and fragment checks | 100/100 | 32.41 / 49.92 |
+| After bounded receiver readiness check | 100/100 | 46.60 / 49.47 |
+
+Final run median / p95 in ms, using Debug instrumentation. Callback batches
+were 0.5965 / 2.7927 and 0.5988 / 2.5281. Clipboard capture was 0.6665 /
+0.8823, destination verification 0.6096 / 0.7507, validation 0.7312 /
+3.4294 and shortcut to replay request 3.5246 / 6.2816. Acknowledgment includes
+AX observation. These measurements do not measure physical keyboard latency.
+The separate optimized 10 KiB scanner benchmark measured 1.353 / 1.604 ms
+without registrations and 11.278 / 11.715 ms with one registered secret.
+
+Two negative controls confirmed one synthetic secret edit each with the
+guard absent. One other control stopped before sending due to focus or
+clipboard drift. Of six protected hold attempts, one stopped before sending,
+two could not confirm arming, one lost observation after other input, and
+two saw unchanged counters for 22 seconds with a recorded hold. One of
+these two cancelled on other input. The final one expired by timeout with
+no replay. The interrupted observation is inconclusive.
+
+Two UI-directed shortcuts were cancelled during destination verification.
+One plain continuation trial lost focus and another timed out after other
+input. A conflicting process prevented an additional launch. A Continue Once
+trial could not verify the receiver. The transaction and private pasteboard
+tests cover replacement, drift, expiry and single use. **No confirmed
+end-to-end button delivery** for Continue as Plain Text or Continue Once,
+and no confirmed explicit Cancel click. Physical shortcuts and compatibility
+with ChatGPT, Claude and Codex on this build remain untested. Follow
+[Verification](Verification.md) before merging.
+
 # Stage A · 15–16 December 2026
 
 **NO-GO for declaring Stage A verified.** A process-directed test passed.

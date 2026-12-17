@@ -38,7 +38,10 @@ explicit Pushover keys. Provider rules never check for placeholders.
   case, lower case and digits, or contains a run of at least 16 characters between
   `-`/`_` that mixes letters and digits. `abcsk-proj-<key>` and
   `abcsk-proj-ab3ab3…` block. `task-proj-management-dashboard-v2` does not.
-- Input is not decoded or normalised.
+- Scanner inputs are not normalized. Clipboard inspection also supplies
+  decoded text from supported rich formats and once-decoded HTTP(S) links.
+  URL user information blocks. A nonempty credential-shaped URL parameter
+  requires at least review, even when too short for an assignment pattern.
 
 ## Assignment rules
 
@@ -46,10 +49,18 @@ The configuration rule (`password`, `passwd`, `secret`, `token`, `api_key`,
 `access_token`, `authorization`, `session_token` and similar) and the Cloudflare
 rule match `key = value` or `key: value`. `Assignment.classify` returns one of:
 
-- **harmless.** The value cannot be a credential literal. The match is skipped.
+- **harmless.** The value resembles code or a placeholder. This match is skipped.
 - **ambiguous.** The value could be code or configuration. Result is REVIEW
   unless something else blocks.
 - **literal.** Any value not positively recognised. Result is BLOCK.
+
+An unquoted, spaced colon label outside a structured value can introduce a
+short instruction such as `Password: use a password manager.`. Only a bounded
+vocabulary of complete phrases qualifies. Additional words, quoted strings
+and equals assignments do not get this exception. Object members such as
+`{ apiKey: config.apiKey }` can refer to a matching code symbol. Literal
+credentials that happen to match these forms may be missed. Other rules and
+exact registered matches remain active.
 
 ### Placeholders
 

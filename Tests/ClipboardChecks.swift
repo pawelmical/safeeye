@@ -130,9 +130,12 @@ struct ClipboardChecks {
         try require(!restricted.copyPlain(to:pb,authorized:nil), "copy without authorization")
         try require(!restricted.copyPlain(to:pb,authorized:snap.stamp), "copy with stale authorization")
         let current = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
-        try require(current.copyPlain(to:pb,authorized:decision?.plainCopy), "authorized plain copy failed")
+        let replacement = current.replaceWithPlain(on:pb,authorized:decision?.plainCopy)
+        try require(replacement != nil && replacement?.version != restricted.stamp.version, "authorized plain copy failed")
         try require(pb.pasteboardItems?.first?.types == [.string], "unexpected types after plain copy")
         let clean = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        try require(replacement == clean.stamp && clean.stamp.canReplay, "replacement stamp mismatch")
+        try require(!current.copyPlain(to:pb,authorized:decision?.plainCopy), "reused plain approval")
         let checked = await clean.inspect(vault:vault,ai:false)
         try require(checked?.finding.verdict == .allow && clean.stamp.canReplay, "plain copy did not pass rescan")
         try require(pb.data(forType:.string) == plain, "plain copy changed the text")
@@ -141,5 +144,18 @@ struct ClipboardChecks {
         try require(!current.copyPlain(to:pb,authorized:decision?.plainCopy), "stale copy succeeded")
         try require(pb.string(forType:.string) == "Changed", "replacement was overwritten")
         print("PASS explicit plain copy, clean rescan, stale approval and changed clipboard refusal")
+        for secretLink in [false,true] {
+            let link = "https://example.invalid/docs" + (secretLink ? "?" + secret : "")
+            let rich = NSPasteboardItem()
+            try require(rich.setString(link,forType:.URL) && rich.setString("Documentation",forType:.init("public.url-name"))
+                        && rich.setString(link,forType:.string), "prepare native URL")
+            pb.clearContents()
+            try require(pb.writeObjects([rich]), "write native URL")
+            let captured = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let result = await captured.inspect(vault:vault,ai:false)
+            try require(result?.finding.verdict == (secretLink ? .block : .allow), "native URL verdict")
+            try require(result?.original == true && result?.plainCopy == nil, "native URL action")
+        }
+        print("PASS native URL, label and plain alternatives")
     }
 }

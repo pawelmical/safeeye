@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-mkdir -p .build/tmp .build/cache
-export TMPDIR="$PWD/.build/tmp" CLANG_MODULE_CACHE_PATH="$PWD/.build/cache"
+mkdir -p .build/tmp .build/check-cache
+export TMPDIR="$PWD/.build/tmp" CLANG_MODULE_CACHE_PATH="$PWD/.build/check-cache"
 swiftc -swift-version 6 -O SafeEyeCore/*.swift Tests/CoreChecks.swift -o .build/core-checks
 .build/core-checks "$@"
 swiftc -swift-version 6 -O SafeEyeCore/*.swift Tests/FalsePositiveChecks.swift -o .build/false-positive-checks

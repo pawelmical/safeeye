@@ -1,0 +1,107 @@
+import Foundation
+import CryptoKit
+
+@main
+struct EverydayChecks {
+    static func main() async throws {
+        let v = Protected(key: SymmetricKey(size: .bits256))
+        let plain = "public.utf8-plain-text", html = "public.html", url = "public.url"
+        let base = "https://example.invalid/"
+        let token = "pushover_token=" + String(repeating:"aB3",count:10)
+        var total = 0, failed = 0, failures = [String:Int]()
+        func check(_ family: String, _ id: Int, _ fields: [String:String], _ verdict: Verdict,
+                   copy: Bool = false) async {
+            let item = fields.mapValues { Data($0.utf8) }
+            let snapshot = ClipboardSnapshot(version:1,items:[item])
+            let result = await snapshot.inspect(vault:v,ai:false)
+            total += 1
+            if result?.finding.verdict != verdict || (result?.plainCopy != nil) != copy ||
+                (verdict == .allow && (!snapshot.stamp.canReplay || result?.original != true)) ||
+                (copy && result?.original != false) {
+                failures[family,default:0] += 1
+                failed += 1
+                if failures[family] == 1 { print("FAIL",family,id,String(describing:result?.finding.verdict)) }
+            }
+        }
+        let answers = [
+            "To jest zwykła odpowiedź.", "Zażółć gęślą jaźń 🧑‍💻", "let token: String",
+            "// token: used for parsing", "Password: use a password manager.",
+            "Authorization: Bearer tokens are optional", "The API token: see the settings page.",
+            "const settings = { apiKey: config.apiKey }", "{ apiKey: config.apiKey }",
+            "let a = 1", "### Instalacja", "Read the documentation.", "Use **Markdown**",
+            "🔒 No accounts", "git status", "API_KEY=YOUR_API_KEY", "let message = \"Hello\"",
+            "Poniedziałek 10:00", "HTTP 200 OK", "Wybierz opcję ‘Kopiuj’."
+        ]
+        for (i,s) in answers.enumerated() {
+            await check("answer",i,[plain:s],.allow)
+            await check("paragraph",i,[plain:s,html:"<p>\(s)</p>"],.allow)
+            await check("code",i,[plain:s,html:"<pre><code>\(s)</code></pre>"],.allow)
+            await check("syntax",i,[plain:s,html:"<span data-token=\"word\">\(s)</span>"],.allow)
+            await check("hidden",i,[plain:s,html:"<a href=\"\(base)?\(token)\">\(s)</a>"],.block)
+            await check("mixed",i,[plain:s+"\n"+token],.block)
+        }
+        for (i,path) in ["", "a", "foo?q=abc", "docs#install", "docs?utm_source=chatgpt.com",
+                          "a%20b", "docs/123", "v2?q=one&lang=en", "repo/pull/42", "main.swift",
+                          "a%2Fb", "docs#top", "ref?lang=pl", "docs/README.md", "search?q=%C5%82"].enumerated() {
+            let link = base+path
+            await check("url",i,[url:link],.allow)
+            await check("url+plain",i,[plain:link,url:link],.allow)
+            await check("url+title",i,[plain:link,url:link,"public.url-name":"Documentation"],.allow)
+            await check("link",i,[plain:link,html:"<a href=\"\(link.replacingOccurrences(of:"&",with:"&amp;"))\">\(link.replacingOccurrences(of:"&",with:"&amp;"))</a>"],.allow)
+        }
+        for (i,s) in ["// token: Synthetic987", "Password: TestSynthetic123",
+                      "Authorization: Bearer Synthetic987", "{ apiKey: \"Synthetic987\" }",
+                      "Password: use a password manager. Synthetic987", "token: used for parsing Synthetic987"].enumerated() {
+            await check("literal",i,[plain:s],.block)
+        }
+        for (i,link) in [(base+"?"+token), base+"#"+token, base+"?pushover%5Ftoken%3D"+String(repeating:"aB3",count:10),
+                         "https://user:synthetic@example.invalid",base+"?token=Synthetic987"].enumerated() {
+            await check("url-secret",i,[url:link,plain:"Docs"],.block)
+            await check("plain-secret",i,[plain:link],.block)
+            await check("embedded-link",i,[plain:"Read "+link+" now"],.block)
+        }
+        await check("split",0,[plain:"safe",html:"<p>push<b>over</b>_token="+String(repeating:"aB3",count:10)+"</p>"],.block)
+        await check("entity",0,[plain:"safe",html:"<p>pushover_token&#61;"+String(repeating:"aB3",count:10)+"</p>"],.block)
+        await check("attr",0,[plain:"safe",html:"<span data-token=\"Synthetic987\">safe</span>"],.block)
+        await check("title",0,[plain:base,url:base,"public.url-name":token],.block)
+        await check("markup",0,[plain:"A & B\nC",html:"<p>A &amp; B<br>C</p>"],.allow)
+        await check("source",0,[plain:"safe","org.nspasteboard.source":"example"],.review,copy:true)
+        await check("mismatch",0,[plain:"safe",url:base],.review)
+        await check("private",0,[plain:"safe","org.nspasteboard.ConcealedType":""],.review)
+        await check("badurl",0,[url:"https://example.invalid/%zz"],.review)
+        await check("file",0,[url:"file:///example.invalid"],.review)
+        await check("bad-enc",0,[plain:"safe", "public.utf16-plain-text":"a", "org.example.extra":""],.review)
+        for (i,s) in ["<p>different</p>","<img src=\"https://example.invalid\">","<script>safe</script>",
+                      "<p hidden>safe</p>","<p>safe","<p>&unknown;</p>","<div style=\"display:none\">safe</div>",
+                      "<a href=\"https://example.invalid/\">safe</a>"].enumerated() {
+            // Only unsupported markup may be discarded explicitly. A known
+            // disagreement in either the visible text or link stays separate.
+            await check("unverified",i,[plain:"safe",html:s],.review,copy:(1...6).contains(i))
+        }
+        for (i,prefix) in ["<meta charset=\"utf-8\">", "<meta charset='utf-8'>", "<meta charset=UTF-8>"].enumerated() {
+            let fragment = prefix + "<!--StartFragment--><p>safe</p><!--EndFragment-->"
+            await check("fragment",i,[plain:"safe",html:fragment],.allow)
+            await check("fragment-secret",i,[plain:"safe",html:fragment.replacingOccurrences(of:"safe",with:token)],.block)
+        }
+        await check("unknown-comment",0,[plain:"safe",html:"<!--"+token+"--><p>safe</p>"],.block)
+        await check("encoded-link",0,[plain:"safe",html:"<a href=\""+base+"?pushover%5Ftoken%3D"+String(repeating:"aB3",count:10)+"\">safe</a>"],.block)
+        await check("long-link",0,[url:base+String(repeating:"a",count:8193)],.review)
+        await check("deep-html",0,[plain:"safe",html:String(repeating:"<b>",count:25)+"safe"+String(repeating:"</b>",count:25)],.review,copy:true)
+        await check("mixed-protected",0,[plain:"safe",html:"<p>"+token+"</p>","org.example.extra":""],.block)
+        await check("weak-link",0,[url:base+"?token=docs"],.block)
+        await check("short-query",0,[url:base+"?access_token=A3"],.review)
+        await check("short-fragment",0,[plain:base+"#password=x"],.review)
+        await check("query-flag",0,[plain:base+"?token=true"],.review)
+        await check("nested-secret",0,[plain:"{ apiKey: config.apiKey, password: \"Synthetic987\" }"],.block)
+        await check("quoted-prose",0,[plain:"password: \"use a password manager.\""],.block)
+        var registered = v
+        try registered.add("data-token")
+        let markup = ClipboardSnapshot(version:1,items:[[plain:Data("safe".utf8),
+            html:Data("<span data-token=\"word\">safe</span>".utf8)]])
+        let exact = await markup.inspect(vault:registered,ai:false)
+        guard exact?.finding.category == "Protected secret", exact?.finding.verdict == .block,
+              exact?.source == .html else { print("FAIL raw protected markup"); exit(1) }
+        print("Everyday", total-failed,"/",total,failures)
+        if failed > 0 { exit(1) }
+    }
+}

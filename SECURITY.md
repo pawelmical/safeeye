@@ -20,9 +20,23 @@ for registered apps. Events before registration or outside these paths may escap
 
 Snapshot limits are 16 items, 16 types per item and 1 MiB of supported bytes
 in total. UTF-8, native UTF-16 and external UTF-16 with BOM are decoded.
-Each representation and two combinations of plain items are scanned. A block
-wins over review. Different plain alternatives and raw HTML require review
-even without a match. A restricted RTF reader accepts up to 128 KiB and
+Each supported representation and two combinations of plain items are checked.
+A block wins over review. Different plain alternatives require review.
+HTTP(S) URLs and URL titles are checked separately. Credential-bearing user
+information blocks. Raw and once-percent-decoded links are scanned. More
+than 64 links per string, links over 8192 UTF-16 units, malformed URLs and
+unsupported schemes in URL representations prevent original replay.
+
+A bounded HTML reader accepts only paired fragments up to 128 KiB, 2048 tags
+and 24 nested elements. It recognizes simple text formatting, fixed syntax
+highlighting labels, a small entity vocabulary and quoted HTTP(S) links.
+Registered fingerprints are checked against the raw markup. Decoded text
+must match a checked plain alternative byte for byte for automatic replay.
+Link targets are scanned separately and differing visible labels require
+review. Unknown markup gets a raw text scan and cannot replay as HTML.
+No DOM, scripts, external resources or file references are loaded.
+
+A restricted RTF reader accepts up to 128 KiB and
 24 nested groups. It checks text, escapes and a subset of Cocoa formatting
 without rendering markup or resolving resources. Both the raw representation
 and decoded text must pass scanning. The decoded text must match a plain
@@ -33,12 +47,16 @@ Opaque types are not fetched. Unknown types, decoding failures, oversized or
 unreadable data prevent replay. This can interrupt ordinary rich, file or image
 pastes. Providers may stall or allocate memory before byte limits can be checked.
 
-An incomplete scan can offer an explicit plain copy if a single nonempty
-UTF-8 representation matches the selected plain text, no scanned candidate
-requires review or blocking, and no recognized privacy marker is present.
-The guard validates the destination, stamp and clipboard generation again.
-This action replaces the clipboard and ends the transaction without posting
-a shortcut. Like redaction, the final check and write are not atomic.
+When extra formats prevent replay, one nonempty, checked UTF-8 item may
+be extracted. Known conflicts, failed text decoding, recognized privacy
+markers and suspicious findings prevent extraction. The source attribution
+type org.nspasteboard.source is discarded only on explicit extraction.
+The guard validates the original destination and clipboard before replacing
+the data. Copy Plain Text stops there. Continue as Plain Text also requires
+the exact expected bytes as the only representation, a new generation,
+a matching digest and another destination check before requesting a paste.
+The original is never restored, even on failure. The check, clear, write
+and paste are separate operations. Another process can race them.
 
 ## Timing
 
