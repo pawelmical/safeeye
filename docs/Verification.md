@@ -3,6 +3,7 @@
 ## Automated checks
 
 Run `sh scripts/check-stage-a.sh` in a GUI session. This includes `sh scripts/check.sh`,
+the everyday paste corpus,
 private pasteboard tests, identity, AX role, policy and cancellation checks. This compiles Swift 6
 executables directly with the installed compiler. No packages are installed.
 The native clipboard test writes synthetic fixtures to a uniquely named
@@ -33,14 +34,14 @@ require one Secret delivery after Reset, Secret and Command-V. Re-enable
 protection and repeat the sequence from README. Use Reset between scenarios.
 Use Delayed after Secret to replace the fixture two seconds later. Decide only
 after Ordinary ready. Require zero changes. Repeat with a field change and
-a window switch while the warning is visible. Test reusing Allow once by
+a window switch while the warning is visible. Test reusing Continue Once by
 pressing Command-V again without replacing the clipboard. Require a new warning.
 
 For each selected app, use an empty unsent draft or offline local text field
 with no private content. In a terminal use only a harmless single line with
 no trailing newline and never press Return. Test an ordinary string, then
 a synthetic credential assignment, then ordinary text. Check the actual
-destination on each attempt. Test Cancel, Allow once and Copy redacted text
+destination on each attempt. Test Cancel, Continue Once and Copy Redacted Text
 separately. Verify that changing the field, window, active app or clipboard
 while a warning is open prevents replay. Repeat rapidly. Record OS, app
 version, permissions, counts and outcome, never the clipboard contents.
@@ -77,8 +78,8 @@ Hello from SafeEye 🧪
 pushover_token=aB3aB3aB3aB3aB3aB3aB3aB3aB3aB3
 ```
 
-With Cancel paste on the warning, require Ordinary 2, Secret 0, Other 0.
-Test Allow once in a fresh run and require exactly one secret delivery.
+With Cancel on the warning, require Ordinary 2, Secret 0, Other 0.
+Test Continue Once in a fresh run and require exactly one secret delivery.
 Do not infer browser coverage from the native test receiver.
 
 ## When the permission switch is on but AX denies access
@@ -112,7 +113,7 @@ open "$dir/SafeEyeReceiver.app"
 ```
 
 Prepare the following command first. Run it with a short launch delay, then
-activate Receiver A and click 100 plain before the driver starts. The delay
+activate Receiver A and click 100 mixed or 100 plain before the driver starts. The delay
 only allows window switching. The driver requires a ready label and the field
 must remain focused. This test overwrites the clipboard 100 times.
 
@@ -131,3 +132,22 @@ proves protection. Also require the secret and paused negative controls.
 Keep every failed run. Driver timing includes AX acknowledgment. Receiver
 ready-to-edit time includes pacing. Physical Command-V needs a separate test.
 Quit the test instance and relaunch SafeEye normally to restore selected apps.
+
+The mixed run cycles through UTF-8, formatted HTML, syntax-highlighted
+HTML with UTF-16, a native URL with title and an HTML link. For an automated
+start, launch a fresh Debug receiver with `--arm-mixed` before the driver.
+For each single-paste check, start a fresh receiver and run the Debug
+driver with `--drive-receiver` plus the option below. Leave Receiver A in
+front. Only use these flags with the synthetic fixtures.
+
+| Receiver | Driver | Required independent observation |
+|---|---|---|
+| `--arm-hold` | `--expect-delivery` | Guard closed or paused, one synthetic secret received |
+| `--arm-hold` | `--check-hold` | Guard held a paste, no edit for 22 seconds, check actual cancellation reason |
+| `--arm-hold` | `--check-once` | Click Continue Once on the receiver warning, one request and one secret received |
+| `--arm-extra` | `--check-plain` | Click Continue as Plain Text, one request, a new generation and one ordinary delivery |
+
+Use Extra format to repeat manually. Copy Plain Text must leave the field
+unchanged until another shortcut. Cancel must leave both field and clipboard
+unchanged. After switching fields or changing the clipboard, neither action
+may cause a replay. Discard interrupted trials and report them separately.

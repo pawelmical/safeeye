@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 final class Warning {
-    enum Choice { case cancel, allow, redact, plain }
+    enum Choice { case cancel, allow, redact, plain, pastePlain }
     private var panel: NSPanel?
     func contains(_ point: CGPoint) -> Bool {
         guard let panel, let screen = NSScreen.screens.first else { return false }
@@ -17,11 +17,15 @@ final class Warning {
         callback?(choice)
     }
 
-    func show(_ finding: Finding, app: String, complete: Bool, canCopyPlain: Bool,
+    func show(_ assessment: ClipboardSnapshot.Assessment, app: String,
               completion: @escaping (Choice) -> Void) {
         dismiss()
         answer = completion
-        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 436, height: 260),
+        let finding = assessment.finding
+        let canCopyPlain = assessment.plainCopy != nil
+        let blocked = finding.verdict == .block
+        let title = canCopyPlain ? "Paste as plain text?" : blocked ? "Sensitive data detected" : "Paste needs review"
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 260),
                              styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
         window.title = "SafeEye"
         window.level = .floating
@@ -31,26 +35,32 @@ final class Warning {
             guard let self, let window, self.panel === window else { return }
             self.dismiss(choice)
         }
-        window.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 12) {
-            Label(finding.verdict == .block ? "Sensitive data detected" : "Paste needs review", systemImage: "exclamationmark.shield").font(.title2.bold())
-            Text(finding.verdict == .block ? "Potential API credentials were detected before pasting." : "SafeEye could not confirm that all content is safe.")
-            Text("\(finding.category) · \(app)").bold()
-            Text(finding.method).foregroundStyle(.secondary)
+        let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 12) {
+            Label(title, systemImage: canCopyPlain ? "doc.plaintext" : "exclamationmark.shield").font(.title2.bold())
+            Text("\(finding.category) · \(app)").bold().lineLimit(2)
+            Text("\(finding.method) · \(assessment.source.rawValue)").foregroundStyle(.secondary)
             if canCopyPlain {
-                Text("Copy Plain Text replaces the clipboard with the checked text only. Press ⌘V again to paste.").font(.caption)
+                Text("SafeEye checked the text but couldn’t verify every format. Both options replace the clipboard with plain text. Continue also pastes it once.")
+            } else if assessment.original {
+                Text(blocked ? "This paste may contain a credential. Continue only if you intend to share it." : "Check the content before continuing.")
+                if blocked { Text("Copy Redacted Text replaces the entire clipboard with [REDACTED].").font(.caption) }
             } else {
-                Text(complete ? "Copy replaces the entire clipboard with [REDACTED]." : "Some formats couldn’t be checked. Copy a plain text selection and retry.").font(.caption)
+                Text("Some content couldn’t be verified. Copy a plain text selection and try again.")
             }
             HStack {
-                Button("Cancel paste") { respond(.cancel) }
-                if complete {
-                    Button("Allow once") { respond(.allow) }
-                    Button("Copy redacted text") { respond(.redact) }
+                Button("Cancel") { respond(.cancel) }
+                Spacer()
+                if assessment.original {
+                    if blocked { Button("Copy Redacted Text") { respond(.redact) } }
+                    Button("Continue Once") { respond(.allow) }
                 } else if canCopyPlain {
                     Button("Copy Plain Text") { respond(.plain) }
+                    Button("Continue as Plain Text") { respond(.pastePlain) }
                 }
             }
-        }.padding(20))
+        }.padding(20).frame(width:480).fixedSize(horizontal:false,vertical:true))
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
         window.center()
         panel = window
         window.orderFrontRegardless()

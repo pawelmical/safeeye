@@ -24,6 +24,20 @@ struct TransactionChecks {
         test("allow once") { p,id in alert(&p,id) && p.advance(id,.validating,epoch:1) && !p.advance(id,.validating,epoch:1) }
         test("copy redacted terminal") { p,id in alert(&p,id) && p.advance(id,.validating,epoch:1) && p.advance(id,.finished,epoch:1) && !p.advance(id,.replaying,epoch:1) }
         test("focus after decision") { p,id in alert(&p,id) && !p.advance(id,.validating,epoch:2) }
+        func replace(_ p: inout PastePolicy,_ id:UInt64) -> Bool {
+            alert(&p,id) && p.advance(id,.validating,epoch:1) && p.advance(id,.replacingPlain,epoch:1)
+        }
+        test("plain continuation needs a decision") { p,id in
+            p.advance(id,.inspecting,epoch:1) && p.advance(id,.validating,epoch:1) && !p.advance(id,.replacingPlain,epoch:1)
+        }
+        test("replacement revalidates") { p,id in replace(&p,id) && !p.advance(id,.replaying,epoch:1) }
+        test("replacement stale focus") { p,id in replace(&p,id) && !p.advance(id,.validating,epoch:2) }
+        test("replacement expires") { p,id in replace(&p,id) && !p.advance(id,.validating,epoch:1,now:start + .seconds(25)) }
+        test("plain only once") { p,id in
+            replace(&p,id) && p.advance(id,.validating,epoch:1) && !p.advance(id,.replacingPlain,epoch:1)
+                && p.advance(id,.replaying,epoch:1) && p.consume(id,epoch:1,expected:2,tag:2,sameVersion:true)
+                && !p.consume(id,epoch:1,expected:2,tag:2,sameVersion:true)
+        }
         test("ordinary single replay") { p,id in p.advance(id,.inspecting,epoch:1) && p.advance(id,.validating,epoch:1) && p.advance(id,.replaying,epoch:1) && p.advance(id,.finished,epoch:1) && !p.advance(id,.finished,epoch:1) }
         test("scan cannot replay") { p,id in p.advance(id,.inspecting,epoch:1) && !p.advance(id,.replaying,epoch:1) }
         for (index,name) in ["process restart","window","field","clipboard","trust","tap disabled"].enumerated() {

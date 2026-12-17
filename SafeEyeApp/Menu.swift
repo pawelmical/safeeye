@@ -55,6 +55,9 @@ struct ControlMenu: View {
                 Text(service.message).foregroundStyle(.secondary)
             }
             LabeledContent("Last action",value:service.lastAction).font(.caption)
+            if let reason = service.lastReason {
+                LabeledContent("Last warning",value:reason).font(.caption)
+            }
             if !service.active && service.enabled {
                 HStack {
                     Button("Request or retry access") { service.requestAccess(); service.install() }

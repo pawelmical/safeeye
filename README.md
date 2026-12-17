@@ -38,11 +38,12 @@ your Mac. See the [test record](docs/Results.md) for failed attempts and limitat
   JWT, bearer tokens, private keys, configuration values and Pushover.
 - Protected Secrets for exact matches to user-registered values.
 - Optional Apple on-device classification of ambiguous cases. Off by default.
-- Cancel paste, Allow once or Copy redacted text. Copy replaces the entire
-  clipboard with `[REDACTED]` and does not paste it.
-- If extra formats prevent a complete check, **Copy Plain Text** may be
-  available for one checked UTF-8 item. It discards formatting and all
-  other clipboard formats. Press ⌘V again for a new check.
+- **Cancel** stops the paste. **Continue Once** requests one paste into
+  the original field. **Copy Redacted Text** replaces the entire
+  clipboard with `[REDACTED]` without pasting.
+- **Continue as Plain Text** discards other formats, replaces your clipboard
+  with the checked text and requests one paste. **Copy Plain Text** only
+  replaces the clipboard. Neither option restores the previous contents.
 - A local synthetic receiver for delivery testing.
 
 ## How it works
@@ -53,7 +54,8 @@ window and field. A background task checks keyed fingerprints, patterns and
 context. Shannon entropy contributes to review only in credential-related
 context. A clean result can replay a tagged shortcut to the original PID
 after revalidation. Both block and review hold the paste for a decision.
-Warnings expire after 20 seconds.
+Warnings expire after 20 seconds. **Last warning** shows the category and
+source of a decision without retaining the pasted text.
 
 The optional SystemLanguageModel receives only a fixed topic label. A
 LanguageModelSession uses an enumerated response schema. A two-second
@@ -154,7 +156,7 @@ Use an empty, unsent draft in a selected app. Copy each line separately
 as plain text. Never test with a real credential or press Return.
 
 1. Paste `SafeEye test` with ⌘V. It should appear once without a warning.
-2. Copy the synthetic example below and press ⌘V. Choose **Cancel paste**
+2. Copy the synthetic example below and press ⌘V. Choose **Cancel**
    in the warning. Confirm that the draft still contains only the first line.
 3. Copy `SafeEye test` again and press ⌘V once. Confirm exactly one more
    copy appears. Discard the draft.
@@ -184,7 +186,7 @@ Use **⌘⇧G** in the file picker to enter the full path.
 
 **The receiver buttons replace your clipboard.** Press Reset and focus the
 first field. Click Ordinary, Secret and Ordinary in sequence, pressing ⌘V
-after each button. Choose Cancel paste on the Pushover warning. Expect two
+after each button. Choose Cancel on the Pushover warning. Expect two
 ordinary deliveries, zero secret, other or duplicate deliveries and a one-count
 increase in Secrets blocked. Repeat with the rich text view.
 See the [verification guide](docs/Verification.md) for negative controls,
@@ -209,7 +211,7 @@ Only exact, unmodified values can match a registered fingerprint.
 | `Select a unique Apple Development team manually in Xcode` | If no identity is available, create one in Xcode. With several identities, open the project, select the SafeEye target and choose your team in **Signing & Capabilities**. Repeat for SafeEyeReceiver if needed. Build with ⌘R. |
 | Outline eye or crossed eye | Select the current app in **Settings…** or turn protection back on. |
 | Shield or cancelled paste | Check the menu for the last action. Verify Accessibility for the running copy, click the editor and wait for the filled eye. Press ⌘V again. Cancelled pastes never resume automatically. |
-| Extra formats prevent inspection | If offered, choose **Copy Plain Text** to replace the clipboard, then press ⌘V again. Otherwise copy a smaller plain text selection. |
+| Extra formats prevent inspection | Choose **Continue as Plain Text** if you are comfortable losing formatting. If unavailable, copy a smaller plain text selection. |
 | “Paste requested” but the field is empty | Check the destination and try the local receiver. A replay request does not confirm delivery. |
 
 ## Uninstall
@@ -228,8 +230,9 @@ See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 ## Security limitations
 
 Typing, menu pastes, other shortcuts, file access by agents and rich paste
-encodings can evade detection. HTML requires review. Simple RTF may pass
-when its decoded text exactly matches the plain text. Focus and clipboard races remain
+encodings can evade detection. SafeEye checks HTTP(S) links and one layer of
+percent encoding. Simple HTML and RTF may pass when the decoded text
+matches the plain text. Complex markup may still interrupt a paste. Focus and clipboard races remain
 possible. Credentials can be missed. Never rely on one layer. Review
 [Security](SECURITY.md) for exact matching limits and timing risks.
 

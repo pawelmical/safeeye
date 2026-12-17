@@ -10,8 +10,9 @@ Scans use transient strings in memory. A credential is never intentionally
 written to disk or logs. Swift strings do not guarantee secure erasure.
 SafeEye cannot control OS paging, crash capture, target app behavior, other
 clipboard utilities or Universal Clipboard. The original clipboard persists
-after blocking. Copy redacted text overwrites it with a single placeholder.
-Copy Plain Text explicitly replaces the clipboard with the checked text only.
+after blocking. Copy Redacted Text overwrites it with a single placeholder.
+Copy Plain Text and Continue as Plain Text explicitly replace the clipboard
+with the checked text only. Continue also requests a paste after revalidation.
 This can make it available to other clipboard utilities. SafeEye suppresses
 this option for recognized privacy markers. It cannot recognize every custom marker.
 
@@ -21,7 +22,7 @@ random 256-bit key, HMAC-SHA256 digests and UTF-8 byte lengths. The original
 values cannot be displayed from the registry. Remove entries in Protected
 Secrets before uninstalling. Removing the app alone may leave the Keychain item.
 
-In-memory session counters and the latest detection category contain no
+In-memory session counters, the latest warning category and format contain no
 clipboard excerpts. With AI enabled, only a fixed topic label selected by
 the scanner goes to Apple's on-device SystemLanguageModel. There are no tools
 or cloud fallbacks. The manual report template contains no diagnostics.

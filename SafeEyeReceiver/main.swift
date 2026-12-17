@@ -17,6 +17,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
     private var remaining = 0
     private var deadline: Task<Void, Never>?
     private var batch = false
+    private var mixed = false
     private var stopped = false
     private var round = 0
     private var serial = 0
@@ -42,7 +43,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = bar
         for index in 0...1 {
-            let frame = NSRect(x: 60 + index * 480, y: 240, width: 470, height: 330)
+            let frame = NSRect(x: 60 + index * 480, y: 240, width: 470, height: 370)
             let window = NSWindow(contentRect: frame, styleMask: [.titled,.closable], backing: .buffered, defer: false)
             window.title = index == 0 ? "Receiver A" : "Receiver B"
             window.isRestorable = false
@@ -62,8 +63,11 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                                    ("Delayed",#selector(delayed)), ("100 plain",#selector(series)), ("Reset",#selector(reset))] {
                 buttons.addArrangedSubview(NSButton(title: name, target: self, action: action))
             }
+            let extra = NSStackView(views:[
+                NSButton(title:"100 mixed",target:self,action:#selector(mixedSeries)),
+                NSButton(title:"Extra format",target:self,action:#selector(extraFormat))])
             let stack = NSStackView(views: [NSTextField(labelWithString: "Fixture buttons replace the clipboard. Use ⌘V in either field."),
-                                            buttons,field,rich,result])
+                                            buttons,extra,field,rich,result])
             stack.orientation = .vertical
             stack.spacing = 12
             for v in [field, rich, result] as [NSView] { v.widthAnchor.constraint(equalToConstant: 434).isActive = true }
@@ -79,19 +83,26 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         report("Ready")
         #if DEBUG
         let hold = CommandLine.arguments.contains("--arm-hold")
-        if hold || CommandLine.arguments.contains("--arm-series") {
+        let extra = CommandLine.arguments.contains("--arm-extra")
+        let everyday = CommandLine.arguments.contains("--arm-mixed")
+        if hold || extra || everyday || CommandLine.arguments.contains("--arm-series") {
             Task { @MainActor in
                 let deadline = ContinuousClock.now + .seconds(3)
-                while !NSApp.isActive || !windows[0].isKeyWindow {
+                while !NSApp.isActive || !windows[0].isKeyWindow || fields[0].currentEditor() == nil
+                        || fields[0].currentEditor() !== windows[0].firstResponder {
                     guard ContinuousClock.now < deadline else { fail("Activation timeout"); return }
                     try? await Task.sleep(for:.milliseconds(25))
                 }
-                if hold {
+                if extra {
+                    guard fields[0].currentEditor() === windows[0].firstResponder,
+                          let version = writeExtra() else { fail("Fixture unavailable"); return }
+                    report("Ready for plain continuation · generation \(version)")
+                } else if hold {
                     guard fields[0].currentEditor() === windows[0].firstResponder,
                           write(marker), let version = Fixture.version(.general,expected:marker)
                     else { fail("Fixture unavailable"); return }
                     report("Ready for hold · generation \(version)")
-                } else { series() }
+                } else if everyday { mixedSeries() } else { series() }
             }
         }
         #endif
@@ -123,13 +134,14 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         }
         let text = value.substring(with:NSRange(location:previous.location,length:value.length-previous.retained))
         let count = text.components(separatedBy: marker).count - 1
+        let name = text.hasPrefix(Fixture.prefix) ? String(text.dropFirst(Fixture.prefix.count)) : text
+        let ordinaryFixture = name.hasPrefix("SafeEye-") && name.count < 64 && Int(name.dropFirst(8)) != nil
         if count > 0 { secrets += count }
-        else if text.hasPrefix("SafeEye-"), text.count < 64, Int(text.dropFirst(8)) != nil { ordinary += 1 }
+        else if ordinaryFixture { ordinary += 1 }
         else { other += 1 }
         let pieces = text.components(separatedBy: "SafeEye-").dropFirst()
         if pieces.count > 1 || count > 1 { duplicates += 1 }
-        if text.hasPrefix("SafeEye-"), text.count < 64, Int(text.dropFirst(8)) != nil,
-           !seen.insert(text).inserted { duplicates += 1 }
+        if ordinaryFixture, !seen.insert(text).inserted { duplicates += 1 }
         guard batch else { report("Control changed"); return }
         guard correctField, content == expected, text == expected, duplicates == 0, other == 0, secrets == 0 else {
             fail("Unexpected delivery or duplicate"); return
@@ -177,9 +189,22 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         views.forEach { $0.string = "" }
         report("Ready")
     }
-    @objc private func series() {
+    @objc private func extraFormat() {
+        guard !batch else { return }
+        report(writeExtra() != nil ? "Extra format ready" : "Copy failed")
+    }
+    private func writeExtra() -> Int? {
+        serial += 1
+        var (_,types) = Fixture.sample(serial,mixed:false)
+        types["org.example.extra"] = Data([1])
+        return Fixture.write(.general,types:types)
+    }
+    @objc private func mixedSeries() { startSeries(mixed:true) }
+    @objc private func series() { startSeries(mixed:false) }
+    private func startSeries(mixed: Bool) {
         guard !batch else { return }
         reset()
+        self.mixed = mixed
         windows[0].makeKeyAndOrderFront(nil)
         windows[0].makeFirstResponder(fields[0])
         remaining = 100
@@ -198,9 +223,8 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
             fail("Focus lost"); return
         }
         serial += 1
-        let fixture = "SafeEye-\(serial)"
-        guard write(fixture) else { fail("Copy failed"); return }
-        guard let version = Fixture.version(.general,expected:fixture) else { fail("Fixture changed"); return }
+        let (fixture,types) = Fixture.sample(serial,mixed:mixed)
+        guard let version = Fixture.write(.general,types:types) else { fail("Fixture changed"); return }
         expected = fixture
         editor.selectAll(nil)
         guard NSPasteboard.general.changeCount == version else { fail("Fixture changed"); return }

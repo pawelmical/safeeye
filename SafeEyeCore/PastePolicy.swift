@@ -1,5 +1,5 @@
 struct PastePolicy {
-    enum Phase { case idle, captured, inspecting, awaitingDecision, validating, replaying, finished, cancelled }
+    enum Phase { case idle, captured, inspecting, awaitingDecision, validating, replacingPlain, replaying, finished, cancelled }
     enum Route { case pass, inspect, drop }
     static func route(id: String?, selected: [String], matches: Bool) -> Route {
         guard matches, let id, !id.isEmpty else { return .drop }
@@ -10,12 +10,14 @@ struct PastePolicy {
     private(set) var deadline = ContinuousClock.now
     private var epoch: UInt64 = 0
     private var generation: UInt64 = 0
+    private var mayReplace = false
 
     mutating func begin(repeated: Bool, epoch: UInt64 = 0, now: ContinuousClock.Instant = .now) -> UInt64? {
         guard pending == nil, !repeated else { return nil }
         generation &+= 1
         pending = generation
         self.epoch = epoch
+        mayReplace = false
         deadline = now + .seconds(4)
         phase = .captured
         return generation
@@ -24,7 +26,11 @@ struct PastePolicy {
     mutating func advance(_ id: UInt64, _ next: Phase, epoch: UInt64, now: ContinuousClock.Instant = .now) -> Bool {
         guard pending == id, epoch == self.epoch, now < deadline else { return false }
         switch (phase,next) {
-        case (.captured,.inspecting), (.inspecting,.validating), (.awaitingDecision,.validating): break
+        case (.captured,.inspecting), (.inspecting,.validating), (.replacingPlain,.validating): break
+        case (.awaitingDecision,.validating): mayReplace = true
+        case (.validating,.replacingPlain):
+            guard mayReplace else { return false }
+            mayReplace = false
         case (.inspecting,.awaitingDecision): deadline = now + .seconds(20)
         case (.validating,.replaying): deadline = min(deadline,now + .milliseconds(300))
         case (.validating,.finished), (.replaying,.finished): pending = nil

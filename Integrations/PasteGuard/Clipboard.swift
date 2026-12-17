@@ -9,17 +9,27 @@ struct ClipboardSnapshot: Sendable {
         let bytes: Int
         let canReplay: Bool
     }
+    enum Source: String, Sendable {
+        case plain = "Plain text", combined = "Combined text", html = "HTML", rtf = "RTF"
+        case link = "Link", title = "Link title", attribute = "HTML link", formats = "Clipboard formats"
+    }
     struct Assessment: Sendable {
         let finding: Finding
+        let source: Source
+        let original: Bool
         // Only a stamp crosses the decision UI, never the clipboard text.
         var plainCopy: Stamp? = nil
     }
+    private struct Candidate: Sendable {
+        let text: String
+        let source: Source
+        var plain: String? = nil
+    }
     private static let maximum = 1_048_576
     private static let plain = ["public.utf8-plain-text","public.utf16-plain-text","public.utf16-external-plain-text"]
-    private static let rich = ["public.html","public.rtf"]
+    private static let rich = ["public.html","public.rtf","public.url","public.url-name"]
     let stamp: Stamp
-    private let strings: [String]
-    private let formatted: [(raw: String, plain: String?)]
+    private let candidates: [Candidate]
     private let problem: String?
     private let plainCopyText: String?
 
@@ -34,7 +44,7 @@ struct ClipboardSnapshot: Sendable {
             var representations = [String:Data]()
             for type in types {
                 let key = type.rawValue
-                // Never resolve file URLs, attachments, promises or opaque providers.
+                // Never resolve files, attachments, promises or opaque providers.
                 guard plain.contains(key) || rich.contains(key) else {
                     representations[key] = Data()
                     continue
@@ -57,30 +67,36 @@ struct ClipboardSnapshot: Sendable {
             hash.update(data:bytes)
         }
         var issue: String?
-        var texts = [String]()
-        var rtf = [(String,String?)]()
+        var scans = [Candidate]()
         var size = 0
         var complete = !items.isEmpty && items.count <= 16
         var combined = [String]()
         var copy: String?
+        var mayCopy = items.count == 1
         for item in items.prefix(16) {
             guard (1...16).contains(item.count) else { complete = false; continue }
             append(Data([UInt8(item.count)]))
             var plainValue: String?
-            var rtfValue: String?
+            var rich = [String:String]()
             for key in item.keys.sorted() {
                 let bytes = item[key]!
-                guard bytes.count <= Self.maximum - size else { complete = false; continue }
+                guard bytes.count <= Self.maximum - size else { complete = false; mayCopy = false; continue }
                 size += bytes.count
                 append(Data(key.utf8)); append(bytes)
                 guard Self.plain.contains(key) || Self.rich.contains(key) else {
                     issue = "Unsupported clipboard content"
                     complete = false
+                    let name = key.lowercased()
+                    if (name.hasPrefix("org.nspasteboard.") && name != "org.nspasteboard.source")
+                        || name.contains("concealed") || name.contains("transient") || name.contains("password") {
+                        mayCopy = false
+                    }
                     continue
                 }
                 if key == "public.utf16-external-plain-text" && !bytes.starts(with:[0xff,0xfe]) && !bytes.starts(with:[0xfe,0xff]) ||
                    key == "public.utf16-plain-text" && bytes.starts(with:[0xfe,0xff]) {
                     complete = false
+                    mayCopy = false
                     continue
                 }
                 let encoding: String.Encoding = switch key {
@@ -90,89 +106,148 @@ struct ClipboardSnapshot: Sendable {
                 }
                 guard let text = String(data:bytes,encoding:encoding), !text.utf8.contains(0) else {
                     complete = false
+                    mayCopy = false
                     continue
                 }
-                if key == "public.rtf" {
-                    rtfValue = text
-                    texts.append(text)
-                } else if key == "public.html" {
-                    // Never render untrusted markup or resolve resources.
-                    texts.append(text)
-                    issue = "Formatted content requires review"
+                if Self.rich.contains(key) {
+                    rich[key] = text
                 } else if let plainValue, !plainValue.utf8.elementsEqual(text.utf8) {
-                    texts.append(text)
+                    scans.append(Candidate(text:text,source:.plain))
                     issue = "Different clipboard representations"
+                    mayCopy = false
                 } else if plainValue == nil {
-                    texts.append(text)
+                    scans.append(Candidate(text:text,source:.plain))
                     plainValue = text
                 }
             }
-            if let rtfValue { rtf.append((rtfValue,plainValue)) }
-            if let plainValue {
-                combined.append(plainValue)
-                // Never strip password-manager or clipboard privacy markers.
-                if items.count == 1, !plainValue.isEmpty,
-                   item["public.utf8-plain-text"] == Data(plainValue.utf8),
-                   !item.keys.contains(where: {
-                       let name = $0.lowercased()
-                       return name.hasPrefix("org.nspasteboard.") || name.contains("concealed")
-                           || name.contains("transient") || name.contains("password")
-                   }) {
-                    copy = plainValue
+            if let url = rich["public.url"] {
+                scans.append(Candidate(text:url,source:.link))
+                if let plainValue, !plainValue.utf8.elementsEqual(url.utf8) {
+                    issue = "Different clipboard representations"
+                    mayCopy = false
                 }
             }
+            if let title = rich["public.url-name"] {
+                scans.append(Candidate(text:title,source:.title))
+                if rich["public.url"] == nil { issue = "Unverified link title"; complete = false }
+            }
+            if let html = rich["public.html"] { scans.append(Candidate(text:html,source:.html,plain:plainValue)) }
+            if let rtf = rich["public.rtf"] { scans.append(Candidate(text:rtf,source:.rtf,plain:plainValue)) }
+            if let value = plainValue ?? rich["public.url"] { combined.append(value) }
+            if let plainValue, !plainValue.isEmpty, item["public.utf8-plain-text"] == Data(plainValue.utf8) {
+                copy = plainValue
+            }
         }
+        if !complete || scans.isEmpty { issue = issue ?? "Incomplete scan" }
         if combined.count > 1 {
-            texts.append(combined.joined(separator:"\n"))
-            texts.append(combined.joined())
+            scans.append(Candidate(text:combined.joined(separator:"\n"),source:.combined))
+            scans.append(Candidate(text:combined.joined(),source:.combined))
         }
-        if !complete || texts.isEmpty { issue = issue ?? "Incomplete scan" }
-        strings = texts
-        plainCopyText = copy
-        formatted = rtf
+        candidates = scans
+        plainCopyText = mayCopy ? copy : nil
         problem = issue
-        stamp = Stamp(version:version,digest:Data(hash.finalize()),bytes:size,canReplay:complete && !texts.isEmpty)
+        stamp = Stamp(version:version,digest:Data(hash.finalize()),bytes:size,canReplay:complete && !scans.isEmpty)
+    }
+
+    @MainActor func replaceWithPlain(on board: NSPasteboard, authorized: Stamp?) -> Stamp? {
+        guard authorized == stamp, let plainCopyText, board.changeCount == stamp.version else { return nil }
+        let generation = board.clearContents()
+        guard generation != stamp.version, board.changeCount == generation, board.setString(plainCopyText,forType:.string),
+              let fresh = try? Self.capture(board,version:generation),
+              fresh.stamp == Self(version:generation,items:[["public.utf8-plain-text":Data(plainCopyText.utf8)]]).stamp
+        else { return nil }
+        return fresh.stamp
     }
 
     @MainActor func copyPlain(to board: NSPasteboard, authorized: Stamp?) -> Bool {
-        guard authorized == stamp, !stamp.canReplay, let plainCopyText,
-              board.changeCount == stamp.version else { return false }
-        let generation = board.clearContents()
-        return board.changeCount == generation && board.setString(plainCopyText,forType:.string)
+        replaceWithPlain(on:board,authorized:authorized) != nil
     }
 
     func inspect(vault: Protected, ai: Bool) async -> Assessment? {
-        var pending: Finding?
+        var pending: (Finding,Source)?
         var issue = problem
-        var candidates = strings
-        for pair in formatted {
-            guard !Task.isCancelled else { return nil }
-            guard let decoded = SimpleRTF.decode(pair.raw) else {
-                issue = issue ?? "Formatted content requires review"
-                continue
-            }
-            if pair.plain?.utf8.elementsEqual(decoded.utf8) != true {
-                candidates.append(decoded)
-                issue = issue ?? "Different clipboard representations"
+        var original = stamp.canReplay
+        var canExtract = plainCopyText != nil
+        var scans = [Candidate]()
+        var blocked: (Finding,Source)?
+        func record(_ finding: Finding, _ source: Source) {
+            switch finding.verdict {
+            case .block: blocked = blocked ?? (finding,source)
+            case .review: pending = pending ?? (finding,source)
+            case .allow: break
             }
         }
-        for text in candidates {
+        for item in candidates {
             guard !Task.isCancelled else { return nil }
-            let finding = Scanner.scan(text,vault:vault)
-            if finding.verdict == .block { return Assessment(finding:finding) }
-            if finding.verdict == .review { pending = pending ?? finding }
+            switch item.source {
+            case .html:
+                guard let parsed = SimpleHTML.parse(item.text) else {
+                    scans.append(item)
+                    issue = "Unverified HTML formatting"
+                    original = false
+                    continue
+                }
+                // The grammar consumes all markup. Preserve exact registered
+                // matches across tags without classifying syntax as prose.
+                switch vault.match(item.text) {
+                case .block: record(Finding(verdict:.block,category:"Protected secret",method:"HMAC-SHA256"),.html)
+                case .review: record(Finding(verdict:.review,category:"Protected secrets",method:"Scan limit"),.html)
+                case .allow: break
+                }
+                for href in parsed.links { scans.append(Candidate(text:href,source:.attribute)) }
+                if item.plain?.utf8.elementsEqual(parsed.text.utf8) != true || !parsed.equivalent {
+                    scans.append(Candidate(text:parsed.text,source:.html))
+                    issue = "Different clipboard representations"
+                    canExtract = false
+                }
+            case .rtf:
+                scans.append(item)
+                guard let decoded = SimpleRTF.decode(item.text) else {
+                    issue = "Unverified RTF formatting"
+                    original = false
+                    continue
+                }
+                if item.plain?.utf8.elementsEqual(decoded.utf8) != true {
+                    scans.append(Candidate(text:decoded,source:.rtf))
+                    issue = "Different clipboard representations"
+                    canExtract = false
+                }
+            default: scans.append(item)
+            }
+        }
+        for item in scans {
+            guard !Task.isCancelled else { return nil }
+            let standalone = item.source == .link || item.source == .attribute
+            let links = WebLinks.inspect(item.text,standalone:standalone)
+            if links.invalid {
+                issue = "Unverified link"
+                original = false
+                canExtract = false
+            }
+            if links.userInfo {
+                record(Finding(verdict:.block,category:"URL credentials",method:"Link inspection"),.link)
+            }
+            if links.sensitiveParameter {
+                record(Finding(verdict:.review,category:"Possible URL credential",method:"Link inspection"),.link)
+            }
+            for decoded in links.decoded {
+                guard !Task.isCancelled else { return nil }
+                record(Scanner.scan(decoded,vault:vault),standalone ? item.source : .link)
+            }
+            record(Scanner.scan(item.text,vault:vault),item.source)
         }
         guard !Task.isCancelled else { return nil }
-        if let pending {
-            let result = await Intelligence.refine(pending,enabled:ai)
-            if result.verdict == .block || issue == nil { return Assessment(finding:result) }
+        if let (finding,source) = blocked { return Assessment(finding:finding,source:source,original:original) }
+        if let (finding,source) = pending {
+            let result = await Intelligence.refine(finding,enabled:ai)
+            return Assessment(finding:result,source:source,original:original)
         }
         if let issue {
-            let eligible = !stamp.canReplay && plainCopyText != nil && pending == nil
             return Assessment(finding:Finding(verdict:.review,category:issue,method:"Clipboard inspection"),
-                              plainCopy:eligible ? stamp : nil)
+                              source:.formats,original:original,plainCopy:!original && canExtract ? stamp : nil)
         }
-        return Assessment(finding:Finding(verdict:.allow,category:"Plain text",method:"Local scan"))
+        return Assessment(finding:Finding(verdict:.allow,category:"Plain text",method:"Local scan"),
+                          source:.plain,original:original)
     }
 }
 

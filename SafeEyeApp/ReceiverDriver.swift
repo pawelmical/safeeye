@@ -7,8 +7,11 @@ import ApplicationServices
 @MainActor
 enum ReceiverDriver {
     static func run() {
-        let hold = CommandLine.arguments.contains("--check-hold")
-        let initial = hold ? "Ready for hold" : "Ready for shortcut 1 of 100"
+        let negative = CommandLine.arguments.contains("--expect-delivery")
+        let plain = CommandLine.arguments.contains("--check-plain")
+        let once = CommandLine.arguments.contains("--check-once")
+        let hold = negative || plain || once || CommandLine.arguments.contains("--check-hold")
+        let initial = plain ? "Ready for plain continuation" : hold ? "Ready for hold" : "Ready for shortcut 1 of 100"
         let path = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("SafeEyeReceiver.app")
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess(),
               let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "pl.safeeye.receiver",
@@ -20,12 +23,23 @@ enum ReceiverDriver {
             return output
         }
         guard attribute(before.field,kAXRoleAttribute) as? String == kAXTextFieldRole,
-              attribute(before.window,kAXTitleAttribute) as? String == "Receiver A",
-              let elements = attribute(before.window,kAXChildrenAttribute) as? [AXUIElement],
-              let label = elements.first(where: {
-                  attribute($0,kAXRoleAttribute) as? String == kAXStaticTextRole &&
-                  (attribute($0,kAXValueAttribute) as? String)?.hasPrefix("Ordinary 0 · Secret 0 · Other 0 · Duplicates 0\n" + initial) == true
-              }) else { return result("Receiver not armed") }
+              attribute(before.window,kAXTitleAttribute) as? String == "Receiver A" else {
+            return result("Wrong receiver window or field")
+        }
+        func readyLabel() -> AXUIElement? {
+            let deadline = ContinuousClock.now + .seconds(3)
+            let prefix = "Ordinary 0 · Secret 0 · Other 0 · Duplicates 0\n" + initial + " · generation "
+            while before.current && ContinuousClock.now < deadline {
+                if let elements = attribute(before.window,kAXChildrenAttribute) as? [AXUIElement],
+                   let label = elements.first(where: {
+                       attribute($0,kAXRoleAttribute) as? String == kAXStaticTextRole &&
+                       (attribute($0,kAXValueAttribute) as? String)?.hasPrefix(prefix) == true
+                   }) { return label }
+                RunLoop.main.run(until:Date(timeIntervalSinceNow:0.02))
+            }
+            return nil
+        }
+        guard let label = readyLabel() else { return result("Receiver not armed") }
         var sent = DispatchTime.now().uptimeNanoseconds
         var latency = [Double]()
         for index in 0...100 {
@@ -60,6 +74,22 @@ enum ReceiverDriver {
                 event.postToPid(before.pid)
             }
             if hold {
+                if negative || once || plain {
+                    let until = ContinuousClock.now + .seconds(negative ? 3 : 22)
+                    let counts = plain ? "Ordinary 1 · Secret 0" : "Ordinary 0 · Secret 1"
+                    while ContinuousClock.now < until {
+                        guard before.current, let value = attribute(label,kAXValueAttribute) as? String else {
+                            return result("Control interrupted")
+                        }
+                        if value == counts + " · Other 0 · Duplicates 0\nControl changed" {
+                            guard before.matches(0), plain == (generation != NSPasteboard.general.changeCount)
+                            else { return result("Control generation or focus mismatch") }
+                            return result(negative ? "Negative control confirmed" : "Delivery confirmed · verify guard decision separately")
+                        }
+                        RunLoop.main.run(until:Date(timeIntervalSinceNow:0.01))
+                    }
+                    return result("Control timeout")
+                }
                 let until = ContinuousClock.now + .seconds(22)
                 while ContinuousClock.now < until {
                     // No further events. Observe the original receiver even after focus loss.
@@ -77,7 +107,8 @@ enum ReceiverDriver {
 
     private static func result(_ message: String) {
         FileHandle.standardOutput.write(Data((message + "\n").utf8))
-        if !message.hasPrefix("100 confirmed") && !message.hasPrefix("No change for 22s") { exit(1) }
+        if !message.hasPrefix("100 confirmed") && !message.hasPrefix("No change for 22s")
+            && message != "Negative control confirmed" && !message.hasPrefix("Delivery confirmed") { exit(1) }
     }
 }
 #endif
