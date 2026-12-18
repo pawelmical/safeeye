@@ -223,6 +223,23 @@ struct ClipboardSnapshot: Sendable {
         replaceWithPlain(on:board,authorized:authorized) != nil
     }
 
+    /// Collapses each whitespace run to one LF when it contains a line break, otherwise
+    /// to one space, and trims the ends. Non-whitespace characters and their order are kept.
+    static func layout(_ text: String) -> String {
+        var result = ""
+        var run: Character?
+        for character in text {
+            if character.isWhitespace {
+                if character.isNewline { run = "\n" } else if run == nil { run = " " }
+                continue
+            }
+            if let separator = run, !result.isEmpty { result.append(separator) }
+            run = nil
+            result.append(character)
+        }
+        return result
+    }
+
     func inspect(vault: Protected, ai: Bool) async -> Assessment? {
         var pending: (Finding,Source)?
         var issue = problem
@@ -274,7 +291,12 @@ struct ClipboardSnapshot: Sendable {
                 if !compact && !parsed.compact.utf8.elementsEqual(parsed.text.utf8) {
                     scans.append(Candidate(text:parsed.compact,source:.html))
                 }
-                if (!standard && !compact) || !parsed.equivalent {
+                // Serializers differ only in layout whitespace, e.g. Claude puts a
+                // literal LF between list items. Both texts are scanned in full above;
+                // this only decides whether the original formatting may be replayed.
+                let plainLayout = item.plain.map(Self.layout)
+                let sameLayout = plainLayout == Self.layout(parsed.text) || plainLayout == Self.layout(parsed.compact)
+                if (!standard && !compact && !sameLayout) || !parsed.equivalent {
                     issue = "Different clipboard representations"
                     canExtract = false
                 }
