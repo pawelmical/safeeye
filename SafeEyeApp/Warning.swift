@@ -55,14 +55,18 @@ final class Warning {
             if assessment.textOnlyPaste != nil {
                 Text("Another format triggered this warning. The plain text passed inspection. Continuing replaces the clipboard with that text only and pastes it once.")
             } else if assessment.sensitivePaste != nil {
-                Text("The text may contain a credential. Continuing replaces your clipboard with plain text, including the potential credential, and pastes it once. Other formats will be discarded.")
+                Text(finding.method == "Scan limit"
+                     ? "The text is too long to check completely. Continuing replaces your clipboard with plain text and pastes it once. Other formats will be discarded."
+                     : "The text may contain a credential. Continuing replaces your clipboard with plain text, including the potential credential, and pastes it once. Other formats will be discarded.")
             } else if canCopyPlain {
                 Text("SafeEye checked the text but couldn’t verify every format. Both options replace the clipboard with plain text. Continue also pastes it once.")
             } else if assessment.original {
                 Text(blocked ? "This paste may contain a credential. Continue only if you intend to share it." : "Check the content before continuing.")
                 if blocked { Text("Copy Redacted Text replaces the entire clipboard with [REDACTED].").font(.caption) }
+            } else if finding.category == ClipboardSnapshot.privateCategory {
+                Text("The app that copied this marked it as private, for example a password. SafeEye won’t paste it here.")
             } else {
-                Text("Some content couldn’t be verified. Copy a plain text selection and try again.")
+                Text("SafeEye found no single plain text it could check and paste. Copy the text itself and try again.")
             }
             HStack {
                 Button("Cancel") { respond(.cancel) }

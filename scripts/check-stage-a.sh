@@ -17,7 +17,8 @@ swiftc -swift-version 6 -O SafeEyeCore/*.swift Integrations/PasteGuard/Clipboard
 .build/everyday
 swiftc -swift-version 6 Integrations/PasteGuard/Destination.swift Tests/DestinationChecks.swift -o .build/destination
 .build/destination
-# The three reviewed writes are driver results and two Debug instrumentation sites.
+# The three reviewed writes are Debug driver output (results and clipboard diagnosis)
+# and two Debug instrumentation sites.
 grep -n 'FileHandle.standard' SafeEyeApp/*.swift Integrations/PasteGuard/*.swift SafeEyeCore/*.swift SafeEyeReceiver/*.swift
 test "$(grep -h 'FileHandle.standard' SafeEyeApp/*.swift Integrations/PasteGuard/*.swift SafeEyeCore/*.swift SafeEyeReceiver/*.swift | wc -l)" -eq 3
 swiftc -swift-version 6 SafeEyeReceiver/Fixture.swift Tests/FixtureChecks.swift -o .build/fixture

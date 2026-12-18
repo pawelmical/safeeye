@@ -25,12 +25,16 @@ A block wins over review. Different plain alternatives require review.
 HTTP(S) URLs and URL titles are checked separately. Credential-bearing user
 information blocks. An `@` before the first `/`, `?` or `#` after the scheme
 counts as user information even when the URL does not parse. Raw and
-once-percent-decoded links are scanned. More than 64 links per string, links
-over 8192 UTF-16 units, malformed URLs and unsupported schemes in URL
-representations prevent original replay. A link inside text that a strict
-parser rejects, such as one with unencoded letters like `ł` or a `|`, gets the
-same user information and parameter checks. Malformed escapes in such a link
-stay literal and the rest are decoded.
+once-percent-decoded links are scanned. Malformed escapes stay literal and
+the rest are decoded. A link that a strict parser rejects, such as one with
+unencoded letters like `ł`, a `|` or an apostrophe, gets the same user
+information and parameter checks. Links in text never prevent replay. Past
+64 links in one string, or with a link over 8192 UTF-16 units, the whole
+string is decoded once and checked the same way. A URL representation can
+replay only as one HTTP(S), mailto or tel URL without whitespace and up to
+8192 UTF-16 units. Other schemes such as file or data, relative links and
+surrounding text prevent original replay. Their decoded value is still
+scanned, and the checked plain text can still be extracted.
 
 A bounded HTML reader accepts only paired fragments up to 128 KiB, 2048 tags
 and 24 nested elements. It recognizes simple text formatting, fixed syntax
@@ -48,7 +52,7 @@ must match a checked plain alternative for automatic replay. Only layout
 whitespace may differ: each whitespace run compares as one line break or
 one space. Both texts are scanned in full.
 Link targets are scanned separately and differing visible labels require
-review. Unknown markup gets a raw text scan and cannot replay as HTML.
+review. An e-mail address that labels its own mailto link is the same text. Unknown markup gets a raw text scan and cannot replay as HTML.
 No DOM, scripts, external resources or file references are loaded.
 
 A restricted RTF reader accepts up to 128 KiB and
@@ -77,6 +81,11 @@ malformed preview prevents replay. Universal Clipboard adds an empty
 `com.apple.is-remote-clipboard` flag and a `public.text` copy. The flag
 qualifies only beside nonempty plain text or image data, and `public.text`
 only when it matches the UTF-8 text byte for byte.
+WebKit and AppKit add a web archive (`com.apple.webarchive`), WebKit custom
+data (`com.apple.WebKit.custom-pasteboard-data`) or flat RTFD
+(`com.apple.flat-rtfd`) beside the text of a selection, as Safari and
+TextEdit do. These copies are never fetched and never replayed. They count
+as unverified formatting, so only the checked plain text can be pasted.
 Opaque types are not fetched. Unknown types, decoding failures, oversized or
 unreadable data prevent replay. This can interrupt ordinary rich or file
 pastes. Providers may stall or allocate memory before byte limits can be checked.
@@ -88,19 +97,27 @@ files and images that come with text, HTML, a source URL or any other type
 keep the rules above.
 
 The optional plain text fallback authorizes one replacement during inspection
-when HTML or RTF parsing fails. It requires a complete capture, one nonempty
+when HTML or RTF parsing fails or a web archive, WebKit data or flat RTFD
+copy is present. It requires a complete capture, one nonempty
 UTF-8 item, a clean plain scan, no findings in the other scans and no known
-conflict. Unsupported markup is scanned raw, so a hidden encoded value may
+conflict or unverifiable URL representation. Unsupported markup is scanned raw, so a hidden encoded value may
 go undetected. The unverified representation is discarded before replay.
 Unknown pasteboard types, invalid source metadata, privacy markers and
 scanner limits do not trigger this automatic path. Changing the setting
 cancels a pending transaction.
 
-When extra formats prevent replay, one nonempty, checked UTF-8 item may
-be extracted. Known conflicts, failed text decoding (including truncated
-UTF-16), and recognized privacy markers prevent extraction. Suspicious
-findings disable both ordinary plain text actions. A credential warning
-on the plain text itself can instead offer Paste Sensitive Text Once.
+When extra formats prevent replay, the nonempty UTF-8 plain text of a
+single item may be extracted after every representation is scanned.
+Several items and failed text decoding (including truncated UTF-16)
+prevent extraction. A known conflict between representations or an
+unverifiable URL representation does not, but neither can trigger the
+automatic path. A concealed or password marker, such as
+`org.nspasteboard.ConcealedType` from a password manager, blocks the paste
+and offers no paste action. Clipboard history markers such as
+`org.nspasteboard.TransientType` and `AutoGeneratedType` count as unknown
+types. Suspicious findings disable both ordinary plain text actions. A
+credential warning or a scan limit on the plain text itself can instead
+offer Paste Sensitive Text Once.
 This explicit action shares the unredacted plain text, never an opaque
 alternative. A finding only in an alternate representation does not grant
 this option. If the warning is confined to a discarded representation,

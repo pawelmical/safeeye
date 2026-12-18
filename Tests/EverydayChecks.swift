@@ -52,7 +52,7 @@ struct EverydayChecks {
         await check("smart",4,[plain:phrase,smart:"x"],.review,copy:true)
         await check("smart",5,[smart:""],.review)
         await check("smart",6,[plain:phrase,smart:"","unknown":""],.review,copy:true)
-        await check("smart",7,[plain:phrase,smart:"","org.nspasteboard.ConcealedType":""],.review)
+        await check("smart",7,[plain:phrase,smart:"","org.nspasteboard.ConcealedType":""],.block)
         let paragraphs = "<meta charset='utf-8'><p dir=\"ltr\">Alfa</p>\n<p dir=\"ltr\">Beta</p>"
         let list = "<ol dir=\"ltr\"><li dir=\"auto\"><strong>Alfa</strong></li><li>Beta</li></ol>"
         await check("paragraphs",1,[plain:"Alfa\n\nBeta",html:paragraphs],.allow)
@@ -133,6 +133,42 @@ struct EverydayChecks {
             await check("text-link-secret",i,[plain:link],.block)
         }
         await check("text-link-short-param",0,[plain:"https://example.invalid/a|b?access_token=A3"],.review)
+        // A URL representation a strict parser rejects is checked like a link in text.
+        for (i,link) in ["mailto:someone@example.invalid", "tel:+48123456789", "mailto:a@example.invalid?subject=Hi%20there",
+                         "https://fonts.example.invalid/css?family=Roboto|Open+Sans", "https://example.invalid/wiki/Ender's_Game",
+                         "https://example.invalid/q?x=%FF", "https://example.invalid/a%0Ab"].enumerated() {
+            await check("url-lenient",i,[plain:link,url:link],.allow)
+        }
+        for (i,link) in ["https://user:pa|ss@example.invalid/", "https://us'er:synthetic@example.invalid/",
+                         "https://example.invalid/x|y?"+token, "mailto:a@example.invalid?body="+token,
+                         "https://user%3Asynthetic%40example.invalid/", "https://example.invalid/%7C?token%3DSynthetic987"].enumerated() {
+            await check("url-lenient-secret",i,[plain:link,url:link],.block)
+        }
+        // Other schemes, text around a URL and overlong URLs cannot replay, but
+        // the checked plain text can still be pasted.
+        for (i,link) in ["file:///example.invalid/notes.txt", "data:text/plain,hello", "docs/page.html",
+                         "https://example.invalid/a b", base+String(repeating:"a",count:8193)].enumerated() {
+            await check("url-unverified",i,[plain:link,url:link],.review,copy:true)
+        }
+        await check("url-unverified-secret",0,[plain:"file:///x?"+token,url:"file:///x?"+token],.block)
+        await check("url-unverified-secret",1,[plain:"safe",url:"data:text/plain,%70ushover%5Ftoken%3D"+String(repeating:"aB3",count:10)],.block)
+        // Past 64 links or one link over 8192 units, the whole text is decoded once.
+        let many = (1...65).map { base+"p\($0)" }.joined(separator:"\n")
+        let long = "see "+base+String(repeating:"a",count:9000)
+        await check("text-overflow",0,[plain:many],.allow)
+        await check("text-overflow",1,[plain:long],.allow)
+        for (i,tail) in ["https://user:synthetic@example.invalid/", base+"?x=1%26pushover%5Ftoken%3D"+String(repeating:"aB3",count:10),
+                         base+"?token=Synthetic987"].enumerated() {
+            await check("text-overflow-secret",i,[plain:many+"\n"+tail],.block)
+            await check("text-overflow-secret",i+3,[plain:long+" "+tail],.block)
+        }
+        await check("html-mailto",0,[plain:"a@example.invalid",html:"<a href=\"mailto:a@example.invalid\">a@example.invalid</a>"],.allow)
+        await check("html-mailto",1,[plain:"Write",html:"<a href=\"mailto:a@example.invalid\">Write</a>"],.review)
+        await check("html-mailto-secret",0,[plain:"a@example.invalid",
+            html:"<a href=\"mailto:a@example.invalid?body="+String(decoding:Data(token.utf8),as:UTF8.self)+"\">a@example.invalid</a>"],.block)
+        await check("html-relative",0,[plain:"x",html:"<a href=\"/wiki/x\">x</a>"],.review,copy:true)
+        await check("divergent-extract",0,[plain:"one",html:"<p>two</p>","org.example.extra":""],.review,copy:true)
+        await check("divergent-extract",1,[plain:"Example",url:base,"org.example.extra":""],.review,copy:true)
         await check("split",0,[plain:"safe",html:"<p>push<b>over</b>_token="+String(repeating:"aB3",count:10)+"</p>"],.block)
         await check("entity",0,[plain:"safe",html:"<p>pushover_token&#61;"+String(repeating:"aB3",count:10)+"</p>"],.block)
         await check("attr",0,[plain:"safe",html:"<span data-token=\"Synthetic987\">safe</span>"],.block)
@@ -140,8 +176,11 @@ struct EverydayChecks {
         await check("markup",0,[plain:"A & B\nC",html:"<p>A &amp; B<br>C</p>"],.allow)
         await check("source",0,[plain:"safe","org.nspasteboard.source":"example"],.review,copy:true)
         await check("mismatch",0,[plain:"safe",url:base],.review)
-        await check("private",0,[plain:"safe","org.nspasteboard.ConcealedType":""],.review)
-        await check("badurl",0,[url:"https://example.invalid/%zz"],.review)
+        await check("private",0,[plain:"safe","org.nspasteboard.ConcealedType":""],.block)
+        await check("private",1,[plain:"safe","com.example.password-manager":""],.block)
+        await check("history-marker",0,[plain:"safe","org.nspasteboard.TransientType":""],.review,copy:true)
+        await check("history-marker",1,[plain:"safe","org.nspasteboard.AutoGeneratedType":""],.review,copy:true)
+        await check("badurl",0,[url:"https://example.invalid/%zz"],.allow)
         await check("file",0,[url:"file:///example.invalid"],.review)
         await check("bad-enc",0,[plain:"safe", "public.utf16-plain-text":"a", "org.example.extra":""],.review)
         for (i,s) in ["<p>different</p>","<img src=\"https://example.invalid\">","<script>safe</script>",

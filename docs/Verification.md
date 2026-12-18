@@ -97,6 +97,17 @@ The second command may reveal the signing identity. Keep its output private.
 Use the same Apple Development identity and bundle identifier across builds.
 Check consent in System Settings. Do not reset system permissions as part of testing.
 
+## Clipboard diagnosis
+
+When a real copy gets an unexpected warning, copy it again and run the Debug
+build once. It prints the pasteboard type names, the byte counts of the types
+SafeEye reads and SafeEye's decision, never clipboard content. It does not
+fetch opaque types or load Protected Secrets, and the Release build omits it.
+
+```sh
+"$PWD/.build/Build/Products/Debug/SafeEye.app/Contents/MacOS/SafeEye" --diagnose-clipboard
+```
+
 ## Automated native receiver
 
 Build both Debug schemes with the same derived data directory. Quit other
@@ -151,6 +162,8 @@ front. Only use these flags with the synthetic fixtures.
 | `--arm-hold` | `--check-cancel` | Click Cancel, check the cancel decision and 22 seconds with no edit |
 | `--arm-image` | `--check-hold` | Image-only clipboard: guard metrics show `Paste requested` with no `Paste held`, no warning panel, and the text field stays unchanged for 22 seconds |
 | `--arm-link-preview` | `--expect-ordinary` | Safari link shape (text, URL and a LinkPresentation archive): guard metrics show `Paste requested` with no `Paste held`, no warning panel, and one ordinary delivery within 3 seconds with an unchanged generation |
+| `--arm-history-marker` | `--check-plain` with `--exercise-warning <guard-pid>` | Plain text with a clipboard history marker (`org.nspasteboard.TransientType`): a held paste, a Continue as Plain Text button, one request, a new generation and one ordinary delivery |
+| `--arm-safari-selection` | `--check-plain` without AXPress, guard `-stripFormatting YES` | Safari selection shape (web archive, WebKit data, unparsable HTML, text): guard reports `Plain text paste requested` with no `Paste held`, a new generation and one ordinary delivery |
 
 For these last four button cases, append `--exercise-warning <guard-pid>`
 to the Debug driver arguments to press the real button using AXPress. Use

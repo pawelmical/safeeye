@@ -17,7 +17,8 @@ after blocking. Copy Redacted Text overwrites it with a single placeholder.
 Copy Plain Text and Continue as Plain Text explicitly replace the clipboard
 with the checked text only. Continue also requests a paste after revalidation.
 The optional plain text fallback can do this automatically for unsupported
-HTML or RTF formatting after the text passes inspection. This preference
+HTML or RTF formatting, or a web archive from Safari, after the text passes
+inspection. This preference
 is stored locally and disabled by default. Clipboard formatting is not restored.
 Paste Sensitive Text Once explicitly does the same with flagged, unredacted
 text, including potential secrets. The text remains on the clipboard.

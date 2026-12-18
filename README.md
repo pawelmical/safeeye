@@ -40,7 +40,8 @@ your Mac. See the [test record](docs/Results.md) for failed attempts and limitat
 - Optional Apple on-device classification of ambiguous cases. Off by default.
 - **Settings → Use plain text when formatting can’t be verified** is off by
   default. Enable it to paste checked plain text without a formatting prompt
-  when the HTML or RTF reader cannot verify the formatting. This replaces
+  when the HTML or RTF reader cannot verify the formatting, for example for
+  most text copied from Safari. This replaces
   the clipboard permanently, even if the destination later rejects the paste.
   Detected credentials and conflicting decoded text still require a decision.
 - **Cancel** stops the paste. **Continue Once** requests one paste into
@@ -54,7 +55,10 @@ your Mac. See the [test record](docs/Results.md) for failed attempts and limitat
 - **Paste Sensitive Text Once** appears when the text itself was flagged
   and extra formats prevent the normal paste. This sends the **unredacted**
   text to the indicated app and replaces the clipboard. Choose Cancel unless
-  you intend to share that text. Some combinations allow only cancellation.
+  you intend to share that text.
+- Only Cancel is available when the copying app marked the content as
+  private, such as a password manager, or when there is no single plain
+  text SafeEye could check, such as several copied files.
 - A local synthetic receiver for delivery testing.
 
 ## How it works
@@ -243,7 +247,7 @@ See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 Typing, menu pastes, other shortcuts, file access by agents and rich paste
 encodings can evade detection. Image-only pastes are not scanned, so a
 screenshot of a credential is not detected. Link preview images are not read either.
-SafeEye checks HTTP(S) links and one layer of
+SafeEye checks HTTP(S), mailto and tel links and one layer of
 percent encoding. Simple HTML and RTF may pass when the decoded text
 matches the plain text. Complex markup may still interrupt a paste. Focus and clipboard races remain
 possible. Credentials can be missed. Never rely on one layer. Review

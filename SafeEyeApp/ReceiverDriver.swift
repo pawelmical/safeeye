@@ -160,8 +160,13 @@ enum ReceiverDriver {
         }
     }
 
-    private static func result(_ message: String) {
+    /// The only Debug output path for driver results and clipboard diagnosis.
+    static func write(_ message: String) {
         FileHandle.standardOutput.write(Data((message + "\n").utf8))
+    }
+
+    private static func result(_ message: String) {
+        write(message)
         if !message.hasPrefix("100 confirmed") && !message.hasPrefix("No change for 22s")
             && message != "Negative control confirmed" && !message.hasPrefix("Delivery confirmed") { exit(1) }
     }
