@@ -39,6 +39,18 @@ struct EverydayChecks {
         await check("smart",5,[smart:""],.review)
         await check("smart",6,[plain:phrase,smart:"","unknown":""],.review,copy:true)
         await check("smart",7,[plain:phrase,smart:"","org.nspasteboard.ConcealedType":""],.review)
+        let paragraphs = "<meta charset='utf-8'><p dir=\"ltr\">Alfa</p>\n<p dir=\"ltr\">Beta</p>"
+        let list = "<ol dir=\"ltr\"><li dir=\"auto\"><strong>Alfa</strong></li><li>Beta</li></ol>"
+        await check("paragraphs",1,[plain:"Alfa\n\nBeta",html:paragraphs],.allow)
+        await check("paragraphs",2,[plain:"AlfaBeta",html:paragraphs],.review)
+        await check("list",1,[plain:"AlfaBeta",html:list],.allow)
+        await check("list",2,[plain:"Alfa\nBeta",html:list],.allow)
+        await check("list",3,[plain:"Alfa Beta",html:list],.review)
+        await check("list",4,[plain:"AlfaBeta",html:list.replacingOccurrences(of:"ltr",with:"unknown")],.review,copy:true)
+        await check("list",5,[plain:"AlfaBeta",html:list.replacingOccurrences(of:"ltr",with:"ltr\" hidden=\"true")],.review,copy:true)
+        let split = "<ol><li dir=\"ltr\">push</li><li>" + token.dropFirst(4) + "</li></ol>"
+        await check("list",6,[plain:"push\n" + token.dropFirst(4),html:split],.block)
+        await check("list",7,[plain:"AlfaBeta",html:list.replacingOccurrences(of:"Beta",with:token)],.block)
         let answers = [
             "To jest zwykła odpowiedź.", "Zażółć gęślą jaźń 🧑‍💻", "let token: String",
             "// token: used for parsing", "Password: use a password manager.",

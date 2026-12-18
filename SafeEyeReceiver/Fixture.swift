@@ -3,8 +3,8 @@ import AppKit
 enum Fixture {
     static let prefix = "https://example.invalid/"
     static func sample(_ serial: Int, mixed: Bool) -> (String,[String:Data]) {
-        let variant = mixed ? serial % 5 : 0
-        let text = (variant >= 3 ? prefix : "") + "SafeEye-\(serial)"
+        let variant = mixed ? serial % 6 : 0
+        let text = ((3...4).contains(variant) ? prefix : "") + "SafeEye-\(serial)"
         var types = ["public.utf8-plain-text":Data(text.utf8)]
         switch variant {
         case 1: types["public.html"] = Data("<p><strong>\(text)</strong></p>".utf8)
@@ -15,9 +15,17 @@ enum Fixture {
             types["public.url"] = Data(text.utf8)
             types["public.url-name"] = Data("Documentation".utf8)
         case 4: types["public.html"] = Data("<a href=\"\(text)\">\(text)</a>".utf8)
+        case 5: types = list(text)
         default: break
         }
         return (text,types)
+    }
+
+    static func list(_ text: String) -> [String:Data] {
+        let html = "<meta charset='utf-8'><ol dir=\"ltr\"><li dir=\"ltr\"><strong>\(text.prefix(4))</strong></li><li dir=\"ltr\">\(text.dropFirst(4))</li></ol>"
+        return ["public.utf8-plain-text":Data(text.utf8), "public.html":Data(html.utf8),
+                "org.chromium.source-url":Data("https://claude.ai/chat/00000000-0000-4000-8000-000000000001".utf8),
+                "org.chromium.internal.source-rfh-token":Data([20,0,0,0,42,0,0,0]) + Data(128...143)]
     }
 
     @MainActor static func write(_ board: NSPasteboard, types: [String:Data]) -> Int? {

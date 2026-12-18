@@ -53,10 +53,22 @@ enum WebLinks {
 /// Every accepted attribute is either fixed syntax or a separately scanned URL.
 struct SimpleHTML {
     var text = ""
+    // Some selection serializers omit separators between adjacent list items.
+    // Never strip literal whitespace or explicit line breaks.
+    var compact = ""
     var links = [String]()
     var equivalent = true
     private static let inline: Set<String> = ["span","code","strong","em","b","i","u","s","kbd","small"]
     private static let blocks: Set<String> = ["p","div","pre","blockquote","li","ul","ol"]
+    private static let directed: [String:String] = {
+        var result = [String:String]()
+        for name in blocks.union(inline) {
+            for direction in ["ltr","rtl","auto"] {
+                result["\(name) dir=\"\(direction)\""] = name
+            }
+        }
+        return result
+    }()
     private static let entities = ["amp":"&","lt":"<","gt":">","quot":"\"","apos":"'","nbsp":"\u{a0}"]
 
     private static func unescape(_ bytes: ArraySlice<UInt8>) -> String? {
@@ -99,20 +111,34 @@ struct SimpleHTML {
         var result = Self()
         var i = 0, tags = 0
         var lineBreak = false
+        var previousClose: String?
+        var adjacentItems = false
+        func flushBreak() {
+            if lineBreak && !result.text.isEmpty {
+                result.text += "\n"
+                if !adjacentItems { result.compact += "\n" }
+            }
+            lineBreak = false
+            adjacentItems = false
+            previousClose = nil
+        }
         var anchorStart: Int?
         while i < bytes.count {
             guard bytes[i] == 60 else {
                 let end = bytes[i...].firstIndex(of:60) ?? bytes.count
                 guard let text = unescape(bytes[i..<end]) else { return nil }
-                if lineBreak && !result.text.isEmpty { result.text += "\n" }
-                lineBreak = false
+                // Chromium can put a literal LF between paragraph tags.
+                if previousClose == "p" && text == "\n" { lineBreak = false }
+                flushBreak()
                 result.text += text
+                result.compact += text
                 i = end
                 continue
             }
             tags += 1
             guard tags <= 2048, let end = bytes[(i+1)...].prefix(8192).firstIndex(of:62) else { return nil }
-            let tag = String(decoding:bytes[(i+1)..<end],as:UTF8.self)
+            let rawTag = String(decoding:bytes[(i+1)..<end],as:UTF8.self)
+            let tag = directed[rawTag] ?? rawTag
             i = end+1
             if tag.hasPrefix("/") {
                 let name = String(tag.dropFirst())
@@ -121,13 +147,27 @@ struct SimpleHTML {
                     if !result.text.utf8.dropFirst(start).elementsEqual(href.utf8) { result.equivalent = false }
                     anchorStart = nil
                 }
-                if blocks.contains(name) { lineBreak = true }
+                if blocks.contains(name) {
+                    lineBreak = true
+                    previousClose = name
+                    adjacentItems = false
+                }
                 continue
             }
-            if ["br","br/","br /"].contains(tag) { result.text += "\n"; lineBreak = false; continue }
+            if ["br","br/","br /"].contains(tag) {
+                lineBreak = false
+                flushBreak()
+                result.text += "\n"
+                result.compact += "\n"
+                continue
+            }
             guard stack.count < 24 else { return nil }
             if inline.contains(tag) || blocks.contains(tag) {
-                if blocks.contains(tag) { lineBreak = true }
+                if blocks.contains(tag) {
+                    adjacentItems = previousClose == "li" && tag == "li" && (stack.last == "ol" || stack.last == "ul")
+                    previousClose = nil
+                    lineBreak = true
+                }
                 stack.append(tag)
             } else if tag == #"span style="white-space: pre-wrap;""# ||
                       tag == #"span style="white-space: pre;""# {
@@ -139,8 +179,7 @@ struct SimpleHTML {
                       anchorStart == nil, result.links.count < 64 {
                 let attr = Array(tag.utf8.dropFirst(8).dropLast())
                 guard !attr.contains(34), !attr.contains(60), let href = unescape(attr[...]) else { return nil }
-                if lineBreak && !result.text.isEmpty { result.text += "\n" }
-                lineBreak = false
+                flushBreak()
                 anchorStart = result.text.utf8.count
                 result.links.append(href)
                 stack.append("a")

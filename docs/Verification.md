@@ -143,6 +143,7 @@ front. Only use these flags with the synthetic fixtures.
 | Receiver | Driver | Required independent observation |
 |---|---|---|
 | `--arm-hold` | `--expect-delivery` | Guard closed or paused, one synthetic secret received |
+| `--arm-list-secret` | `--expect-delivery`, `--check-cancel` or `--check-once` | Repeat the hold checks with a fabricated Chromium list, synthetic source URL and binary frame identifier |
 | `--arm-hold` | `--check-hold` | Guard held a paste, no edit for 22 seconds, check actual cancellation reason |
 | `--arm-hold` | `--check-once` | Click Continue Once on the receiver warning, one request and one secret received |
 | `--arm-extra` | `--check-plain` | Click Continue as Plain Text, one request, a new generation and one ordinary delivery |

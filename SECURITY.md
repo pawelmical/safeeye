@@ -32,6 +32,11 @@ and 24 nested elements. It recognizes simple text formatting, fixed syntax
 highlighting labels, a small entity vocabulary and quoted HTTP(S) links.
 Two exact span styles are supported, `white-space: pre;` and
 `white-space: pre-wrap;`. Additional declarations still require review.
+Simple block and inline tags can carry a single double-quoted `dir`
+attribute (ltr, rtl or auto). A literal LF after a closing paragraph
+can supply its break. For adjacent list items, SafeEye checks both the
+separated and joined forms for credentials. Only separators introduced
+by the parser may be omitted. Literal whitespace and explicit breaks stay.
 Registered fingerprints are checked against the raw markup. Decoded text
 must match a checked plain alternative byte for byte for automatic replay.
 Link targets are scanned separately and differing visible labels require
@@ -48,6 +53,13 @@ alternate encodings and app-specific transformations can hide a credential.
 The AppKit smart paste hint is read and included in the snapshot digest.
 Only a zero-byte hint alongside nonempty plain text on the same item
 qualifies as metadata. Other formats still undergo their own checks.
+One item with plain text and HTML may include paired Chromium metadata.
+The source must match `https://claude.ai/chat/<UUID>` exactly and pass
+link and secret checks. The binary frame identifier must have a 20-byte
+payload length prefix, a positive child ID and a nonzero 16-byte identifier.
+Both representations enter the transaction digest. The binary identifier
+is treated as metadata, not scanned as prose. These fields are forgeable
+and never identify the target or exempt other representations from checks.
 Opaque types are not fetched. Unknown types, decoding failures, oversized or
 unreadable data prevent replay. This can interrupt ordinary rich, file or image
 pastes. Providers may stall or allocate memory before byte limits can be checked.

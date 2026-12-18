@@ -82,7 +82,8 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         NSApp.activate(ignoringOtherApps: true)
         report("Ready")
         #if DEBUG
-        let hold = CommandLine.arguments.contains("--arm-hold")
+        let listSecret = CommandLine.arguments.contains("--arm-list-secret")
+        let hold = CommandLine.arguments.contains("--arm-hold") || listSecret
         let sensitive = CommandLine.arguments.contains("--arm-sensitive")
         let extra = CommandLine.arguments.contains("--arm-extra")
         let everyday = CommandLine.arguments.contains("--arm-mixed")
@@ -102,6 +103,10 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                     guard fields[0].currentEditor() === windows[0].firstResponder,
                           let version = writeExtra() else { fail("Fixture unavailable"); return }
                     report("Ready for plain continuation · generation \(version)")
+                } else if listSecret {
+                    guard let version = Fixture.write(.general,types:Fixture.list(marker))
+                    else { fail("Fixture unavailable"); return }
+                    report("Ready for hold · generation \(version)")
                 } else if hold {
                     guard fields[0].currentEditor() === windows[0].firstResponder,
                           write(marker), let version = Fixture.version(.general,expected:marker)

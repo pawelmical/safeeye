@@ -42,12 +42,42 @@ struct ClipboardChecks {
         func check(_ name: String, _ formats: [String:Data], _ expected: Verdict, replay: Bool = true) async {
             let snap = ClipboardSnapshot(version:1,items:[formats])
             let result = await snap.inspect(vault:v,ai:false)
-            if expected != .review { precondition(result?.plainCopy == nil) }
+            if expected != .review && result?.plainCopy != nil {
+                failures += 1
+                print("FAIL unexpected copy action",name)
+            }
             if result?.finding.verdict != expected || replay != snap.stamp.canReplay {
                 failures += 1
                 print("FAIL",name,String(describing:result?.finding.verdict),"replay",snap.stamp.canReplay)
             }
         }
+        let urlKey = "org.chromium.source-url", frameKey = "org.chromium.internal.source-rfh-token"
+        let origin = "https://claude.ai/chat/00000000-0000-4000-8000-000000000001"
+        let frame = Data([20,0,0,0,42,0,0,0]) + Data(128...143)
+        let pair = ["public.utf8-plain-text":plain,"public.html":Data("<p dir=\"ltr\">safe</p>".utf8),
+                    urlKey:Data(origin.utf8),frameKey:frame]
+        await check("chromium pair",pair,.allow)
+        for bad in [Data(),frame.dropLast(),Data(count:24),frame+Data([1]),Data(repeating:65,count:24)] {
+            var item = pair
+            item[frameKey] = bad
+            await check("malformed frame",item,.review,replay:false)
+        }
+        for key in [urlKey,frameKey,"public.utf8-plain-text","public.html"] {
+            var item = pair
+            item[key] = nil
+            await check("incomplete chromium pair",item,.review,replay:false)
+        }
+        for path in [origin+"?"+secret, "https://host.invalid/?"+secret] {
+            var item = pair
+            item[urlKey] = Data(path.utf8)
+            await check("source credential",item,.block,replay:false)
+        }
+        var foreign = pair
+        foreign[urlKey] = Data(origin.replacingOccurrences(of:"claude.ai",with:"claude.ai.invalid").utf8)
+        await check("different origin",foreign,.review,replay:false)
+        var changed = pair
+        changed[frameKey] = frame.dropLast() + Data([99])
+        precondition(ClipboardSnapshot(version:1,items:[pair]).stamp != ClipboardSnapshot(version:1,items:[changed]).stamp)
         for value in ["SafeEye test", "Zażółć 😀\nDrugi wiersz", "let x = { 1 }", secret] {
             let a = NSAttributedString(string:value,attributes:[.font:NSFont.systemFont(ofSize:13)])
             let rtf = try a.data(from:NSRange(location:0,length:a.length),documentAttributes:[.documentType:NSAttributedString.DocumentType.rtf])

@@ -1,3 +1,23 @@
+# Chromium paragraphs and lists · 18 December 2026
+
+The expanded everyday suite moved from 253/258 on 6f560e6 to 258/258.
+After replacing a test precondition trap with an explicit failure count,
+the baseline also failed the paired metadata and source credential cases.
+Stage A passed after the change, including 248 scanner cases. Debug and
+Release built and passed strict signature verification for both targets.
+
+An in-memory inspection of a Claude paragraph selection returned allow
+with an empty registration set and AI off. No chat client received test
+input. This does not measure end-to-end delivery in Claude.
+
+The Debug guard was scoped to the sibling AppKit receiver. The directed
+driver confirmed 100/100 mixed field edits including 16 Chromium lists,
+zero duplicates and zero unexpected edits. Driver latency to acknowledgment
+was 38.50 ms median and 48.72 ms p95. The test uses synthetic shortcuts.
+The list credential control delivered once without receiver protection.
+With protection, AXPress on Cancel left the receiver unchanged for 22 s.
+Continue Once produced one credential edit in a separate run.
+
 # Equivalent clipboard text · 18 December 2026
 
 The expanded everyday suite passed 244/249 cases on 60f0d90 and 249/249
