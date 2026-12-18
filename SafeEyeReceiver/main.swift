@@ -94,7 +94,9 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         let everyday = CommandLine.arguments.contains("--arm-mixed")
         let image = CommandLine.arguments.contains("--arm-image")
         let linkPreview = CommandLine.arguments.contains("--arm-link-preview")
-        if hold || sensitive || extra || everyday || format || image || linkPreview
+        let safari = CommandLine.arguments.contains("--arm-safari-selection")
+        let historyMarker = CommandLine.arguments.contains("--arm-history-marker")
+        if hold || sensitive || extra || everyday || format || image || linkPreview || safari || historyMarker
             || CommandLine.arguments.contains("--arm-series") {
             Task { @MainActor in
                 let deadline = ContinuousClock.now + .seconds(3)
@@ -124,6 +126,22 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                               "public.url":Data(link.utf8),"com.apple.linkpresentation.metadata":archive])
                     else { fail("Fixture unavailable"); return }
                     report("Ready for hold · generation \(version)")
+                } else if safari || historyMarker {
+                    // Safari writes a web archive and WebKit data beside HTML and text. A
+                    // clipboard history marker asks managers to skip the entry.
+                    serial += 1
+                    let (text,plain) = Fixture.sample(serial,mixed:false)
+                    var types = plain
+                    if safari {
+                        types["public.html"] = Data(("<head><meta charset=\"UTF-8\"></head><p style=\"caret-color: rgb(0, 0, 0); "
+                            + "font-family: -webkit-standard;\">\(text)</p>").utf8)
+                        types["com.apple.webarchive"] = Data([1])
+                        types["com.apple.WebKit.custom-pasteboard-data"] = Data([1])
+                    } else {
+                        types["org.nspasteboard.TransientType"] = Data()
+                    }
+                    guard let version = Fixture.write(.general,types:types) else { fail("Fixture unavailable"); return }
+                    report("Ready for plain continuation · generation \(version)")
                 } else if format || formatSecret {
                     let value = formatSecret ? marker : "SafeEye-1"
                     var types = Fixture.list(value)

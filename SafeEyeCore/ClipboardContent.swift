@@ -44,50 +44,77 @@ enum WebLinks {
         return String(decoding:bytes,as:UTF8.self)
     }
 
+    // A URL representation names one link, so its authority ends only at a slash,
+    // question mark or hash. Text may quote a link, which ends it. A URL
+    // representation also gets the text rule, which finds a later or indented link.
+    private static let wholeAuthority = try! NSRegularExpression(pattern: #"\A(?i)https?://[^/?#]*@"#)
+    private static let wholeScheme = try! NSRegularExpression(pattern: #"\A(?i)(?:https?://|mailto:|tel:)\S"#)
+
+    /// Percent-decodes once, strictly when possible and otherwise leniently.
+    private static func decode(_ raw: String) -> String {
+        if let strict = raw.removingPercentEncoding,
+           !strict.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) { return strict }
+        return lenientlyDecoded(raw)
+    }
+
     /// The caller also scans the original. Decode once, including fragments and
     /// separators, so escaped assignment names are visible to the same rules.
-    /// A URL representation must parse strictly. A link inside text that a strict
-    /// parser rejects, for example one with unencoded letters such as ł or a `|`,
-    /// is decoded leniently and checked for user information by its authority.
+    /// A link a strict parser rejects, for example one with unencoded letters such
+    /// as ł or a `|`, is decoded leniently and checked for user information by its
+    /// authority. Text is never unverifiable: past 64 links or a link over 8192
+    /// UTF-16 units, the whole text is decoded once and checked the same way.
+    /// A URL representation is unverifiable when it is not one HTTP(S), mailto or
+    /// tel link without whitespace. Its decoded value is still scanned.
     static func inspect(_ text: String, standalone: Bool) -> Inspection {
         var result = Inspection()
-        guard standalone || text.contains("://") else { return result }
+        func check(_ decoded: String, whole: Bool) {
+            let range = NSRange(decoded.startIndex...,in:decoded)
+            if parameter.firstMatch(in:decoded,range:range) != nil { result.sensitiveParameter = true }
+            if authority.firstMatch(in:decoded,range:range) != nil
+                || whole && wholeAuthority.firstMatch(in:decoded,range:range) != nil { result.userInfo = true }
+        }
+        if standalone {
+            let source = text as NSString
+            let range = NSRange(location:0,length:source.length)
+            let decoded = decode(text)
+            if !decoded.utf8.elementsEqual(text.utf8) { result.decoded.append(decoded) }
+            check(text,whole:true)
+            check(decoded,whole:true)
+            if source.length > 8192 || wholeScheme.firstMatch(in:text,range:range) == nil
+                || text.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0)
+                    || CharacterSet.controlCharacters.contains($0) }) {
+                result.invalid = true
+                return result
+            }
+            if !text.contains("\\"), let url = URLComponents(string:text,encodingInvalidCharacters:false),
+               url.user != nil || url.password != nil { result.userInfo = true }
+            return result
+        }
+        guard text.contains("://") else { return result }
         let source = text as NSString
         let range = NSRange(location:0,length:source.length)
         if authority.firstMatch(in:text,range:range) != nil { result.userInfo = true }
-        var count = 0
+        var count = 0, overflow = false
         links.enumerateMatches(in:text,range:range) { match, _, stop in
             guard let span = match?.range else { return }
             count += 1
             guard count <= 64, span.length <= 8192 else {
-                result.invalid = true
+                overflow = true
                 stop.pointee = true
                 return
             }
-            if standalone && span != range { result.invalid = true }
             let raw = source.substring(with:span)
-            let decoded: String
-            if let strict = raw.removingPercentEncoding,
-               !strict.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
-                decoded = strict
-            } else if standalone {
-                result.invalid = true
-                return
-            } else {
-                decoded = lenientlyDecoded(raw)
-            }
+            let decoded = decode(raw)
             if !decoded.utf8.elementsEqual(raw.utf8) { result.decoded.append(decoded) }
-            let whole = NSRange(decoded.startIndex...,in:decoded)
-            if parameter.firstMatch(in:decoded,range:whole) != nil { result.sensitiveParameter = true }
-            if authority.firstMatch(in:decoded,range:whole) != nil { result.userInfo = true }
+            check(decoded,whole:false)
             if !raw.contains("\\"), let url = URLComponents(string:raw,encodingInvalidCharacters:false),
-               let host = url.host, !host.isEmpty {
-                if url.user != nil || url.password != nil { result.userInfo = true }
-            } else if standalone {
-                result.invalid = true
-            }
+               let host = url.host, !host.isEmpty, url.user != nil || url.password != nil { result.userInfo = true }
         }
-        if standalone && count != 1 { result.invalid = true }
+        if overflow {
+            let decoded = lenientlyDecoded(text)
+            if !decoded.utf8.elementsEqual(text.utf8) { result.decoded.append(decoded) }
+            check(decoded,whole:false)
+        }
         return result
     }
 }
@@ -228,7 +255,11 @@ struct SimpleHTML {
                 let name = String(tag.dropFirst())
                 guard stack.popLast() == name else { return nil }
                 if name == "a", let start = anchorStart, let href = result.links.last {
-                    if !result.text.utf8.dropFirst(start).elementsEqual(href.utf8) { result.equivalent = false }
+                    // An e-mail address labels its own mailto link.
+                    let label = Array(result.text.utf8.dropFirst(start))
+                    if !label.elementsEqual(href.utf8) && !(Array("mailto:".utf8) + label).elementsEqual(href.utf8) {
+                        result.equivalent = false
+                    }
                     anchorStart = nil
                 }
                 if blocks.contains(name) {

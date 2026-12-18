@@ -209,17 +209,20 @@ struct ClipboardChecks {
         let explicit = await mixedSecret.inspect(vault:v,ai:false)
         precondition(explicit?.finding.verdict == .block && explicit?.original == false
                      && explicit?.plainCopy == nil && explicit?.sensitivePaste == mixedSecret.stamp)
-        for (index,formats) in [
-            ["public.utf8-plain-text":token,"org.nspasteboard.ConcealedType":Data()],
-            ["public.utf8-plain-text":token,"org.nspasteboard.TransientType":Data()],
-            ["public.utf8-plain-text":token,"public.utf16-plain-text":Data([1])],
-            ["public.utf8-plain-text":token,"public.html":Data("<b>other</b>".utf8),"org.example.extra":Data()],
-            ["public.utf8-plain-text":plain,"public.html":token,"org.example.extra":Data()]
-        ].enumerated() {
-            let decision = await ClipboardSnapshot(version:2,items:[formats]).inspect(vault:v,ai:false)
-            guard let decision, decision.finding.verdict == .block, decision.sensitivePaste == nil,
-                  decision.plainCopy == nil, !decision.original,
-                  (decision.textOnlyPaste != nil) == (index == 4) else {
+        // Only a privacy marker, undecodable text or several items remove the
+        // explicit plain text action. A known conflict or a history marker does not.
+        for (index,(formats,sensitive,textOnly)) in ([
+            (["public.utf8-plain-text":token,"org.nspasteboard.ConcealedType":Data()], false, false),
+            (["public.utf8-plain-text":token,"org.nspasteboard.TransientType":Data()], true, false),
+            (["public.utf8-plain-text":token,"public.utf16-plain-text":Data([1])], false, false),
+            (["public.utf8-plain-text":token,"public.html":Data("<b>other</b>".utf8),"org.example.extra":Data()], true, false),
+            (["public.utf8-plain-text":plain,"public.html":token,"org.example.extra":Data()], false, true)
+        ] as [([String:Data],Bool,Bool)]).enumerated() {
+            let snap = ClipboardSnapshot(version:2,items:[formats])
+            let decision = await snap.inspect(vault:v,ai:false)
+            guard let decision, decision.finding.verdict == .block, decision.plainCopy == nil, !decision.original,
+                  (decision.sensitivePaste == snap.stamp) == sensitive,
+                  (decision.textOnlyPaste == snap.stamp) == textOnly else {
                 print("FAIL restricted extraction",index,"original",decision?.original == true,
                       "sensitive",decision?.sensitivePaste != nil)
                 exit(1)
@@ -229,6 +232,7 @@ struct ClipboardChecks {
         let multiple = await multi.inspect(vault:v,ai:false)
         precondition(multiple?.sensitivePaste == nil && multiple?.original == false)
         print("PASS separate sensitive approval and six restricted extractions")
+        try await checkSafari(plain:plain, token:token, vault:v)
         for item in [
             ["public.utf8-plain-text":plain,"org.nspasteboard.ConcealedType":Data()],
             ["public.utf8-plain-text":Data("password=changeme".utf8),"org.example.extra":Data()],
@@ -389,5 +393,85 @@ struct ClipboardChecks {
             try require(secretTitle || result?.automaticDelivery(stripFormatting:false) == .original, "link preview delivery")
         }
         print("PASS private NSPasteboard LinkPresentation archive scanned, clean link delivered")
+        // TextEdit-style rich text with an attachment adds a flat RTFD copy.
+        let editor = NSTextView(frame:NSRect(x:0,y:0,width:300,height:100))
+        let body = NSMutableAttributedString(string:"before ")
+        body.append(NSAttributedString(attachment:NSTextAttachment(data:Data("note".utf8),ofType:"public.plain-text")))
+        body.append(NSAttributedString(string:" after"))
+        editor.textStorage?.setAttributedString(body)
+        editor.selectAll(nil)
+        pb.clearContents()
+        try require(editor.writeSelection(to:pb,types:editor.writablePasteboardTypes), "write rich text selection")
+        try require(pb.pasteboardItems?.first?.types.contains(.init("com.apple.flat-rtfd")) == true, "no flat RTFD copy")
+        let attached = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        let delivery = await attached.inspect(vault:vault,ai:false)
+        // AppKit leaves the attachment character out of the UTF-16 copy only.
+        try require(delivery?.original == false && delivery?.plainCopy == attached.stamp
+                    && delivery?.automaticDelivery(stripFormatting:true) == .ask,
+                    "rich text with an attachment offered no checked plain text")
+        print("PASS private NSPasteboard AppKit attachment: flat RTFD never replayed, checked plain text offered")
+    }
+
+    /// Recorded from a WKWebView selection of a synthetic page on macOS 26. Safari
+    /// writes the same six types. The web archive and custom data are never read.
+    private static func checkSafari(plain: Data, token: Data, vault: Protected) async throws {
+        let html = #"""
+<head><meta charset="UTF-8"></head><p style="caret-color: rgb(0, 0, 0); color: rgb(0, 0, 0); font-family: -webkit-standard; font-size: medium; font-style: normal; font-variant-caps: normal; font-weight: 400; letter-spacing: normal; orphans: 2; text-align: start; text-indent: 0px; text-transform: none; white-space: normal; widows: 2; word-spacing: 0px; -webkit-text-stroke-width: 0px; text-decoration: none;">Hello<span class="Apple-converted-space"> </span><b>world</b>.</p><ul style="caret-color: rgb(0, 0, 0); color: rgb(0, 0, 0); font-family: -webkit-standard; font-size: medium; font-style: normal; font-variant-caps: normal; font-weight: 400; letter-spacing: normal; orphans: 2; text-align: start; text-indent: 0px; text-transform: none; white-space: normal; widows: 2; word-spacing: 0px; -webkit-text-stroke-width: 0px; text-decoration: none;"><li>one</li><li>two<span class="Apple-converted-space"> </span><a href="https://example.invalid/docs">docs</a></li></ul>
+"""#
+        let rtf = #"""
+{\rtf1\ansi\ansicpg1252\cocoartf2908
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\froman\fcharset0 Times-Roman;\f1\froman\fcharset0 Times-Bold;}
+{\colortbl;\red255\green255\blue255;\red0\green0\blue0;\red0\green0\blue233;}
+{\*\expandedcolortbl;;\cssrgb\c0\c0\c0;\cssrgb\c0\c0\c93333;}
+{\*\listtable{\list\listtemplateid1\listhybrid{\listlevel\levelnfc23\levelnfcn23\leveljc0\leveljcn0\levelfollow0\levelstartat0\levelspace360\levelindent0{\*\levelmarker \{disc\}}{\leveltext\leveltemplateid1\'01\uc0\u8226 ;}{\levelnumbers;}\fi-360\li720\lin720 }{\listname ;}\listid1}}
+{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}}
+\deftab720
+\pard\pardeftab720\sa320\partightenfactor0
+
+\f0\fs32 \cf0 \expnd0\expndtw0\kerning0
+\outl0\strokewidth0 \strokec2 Hello 
+\f1\b world
+\f0\b0 .\
+\pard\tx220\tx720\pardeftab720\li720\fi-720\partightenfactor0
+\ls1\ilvl0\cf0 \kerning1\expnd0\expndtw0 \outl0\strokewidth0 {\listtext	\uc0\u8226 	}\expnd0\expndtw0\kerning0
+\outl0\strokewidth0 \strokec2 one\
+\ls1\ilvl0\kerning1\expnd0\expndtw0 \outl0\strokewidth0 {\listtext	\uc0\u8226 	}\expnd0\expndtw0\kerning0
+\outl0\strokewidth0 \strokec2 two {\field{\*\fldinst{HYPERLINK "https://example.invalid/docs"}}{\fldrslt \cf3 \ul \ulc3 \strokec3 docs}}}
+"""#
+        let text = "Hello world.\n\none\ntwo docs"
+        func selection(_ text: String, html: String = html, extra: [String:Data] = [:]) -> [String:Data] {
+            ["com.apple.webarchive":Data(),"com.apple.WebKit.custom-pasteboard-data":Data(),
+             "public.rtf":Data(rtf.utf8),"public.html":Data(html.utf8),"public.utf8-plain-text":Data(text.utf8),
+             "public.utf16-external-plain-text":text.data(using:.utf16)!].merging(extra) { _,new in new }
+        }
+        let secret = String(decoding:token,as:UTF8.self)
+        for (name,item,verdict,automatic,action) in [
+            ("selection", selection(text), Verdict.review, true, "plain"),
+            ("rich text with attachment", ["com.apple.flat-rtfd":Data(),"public.rtf":Data(rtf.utf8),
+                "public.utf8-plain-text":plain], .review, true, "plain"),
+            ("simple HTML beside an archive", ["com.apple.webarchive":Data(),"public.utf8-plain-text":plain,
+                "public.html":Data("<p>safe</p>".utf8)], .review, true, "plain"),
+            ("secret in text", selection(text+" "+secret), .block, false, "sensitive"),
+            ("secret only in markup", selection(text,html:html.replacingOccurrences(of:"docs</a>",with:"docs \(secret)</a>")),
+                .block, false, "text only"),
+            ("archive with unknown type", selection(text,extra:["org.example.extra":Data()]), .review, false, "plain"),
+            ("archive with Chromium source", selection(text,extra:["org.chromium.source-url":Data("https://example.invalid".utf8)]),
+                .review, false, "plain"),
+            ("archive alone", ["com.apple.webarchive":Data()], .review, false, "none"),
+            ("archive with concealed marker", selection(text,extra:["org.nspasteboard.ConcealedType":Data()]),
+                .block, false, "none")
+        ] as [(String,[String:Data],Verdict,Bool,String)] {
+            let snap = ClipboardSnapshot(version:9,items:[item])
+            guard let result = await snap.inspect(vault:vault,ai:false) else { print("FAIL Safari",name); exit(1) }
+            let offered = result.textOnlyPaste == snap.stamp ? "text only" : result.sensitivePaste == snap.stamp ? "sensitive"
+                : result.plainCopy == snap.stamp ? "plain" : result.original ? "original" : "none"
+            let auto = result.automaticDelivery(stripFormatting:true) == .plain(snap.stamp)
+            // A rich copy that was never read must never replay.
+            if result.finding.verdict != verdict || auto != automatic || offered != action || result.original
+                || result.automaticDelivery(stripFormatting:false) != .ask {
+                print("FAIL Safari",name,result.finding.verdict,"auto",auto,"action",offered); exit(1)
+            }
+        }
+        print("PASS 9 Safari and AppKit rich selections: plain text only, never the unread formats")
     }
 }

@@ -66,6 +66,12 @@ struct ClipboardSnapshot: Sendable {
     // repeats the UTF-8 text as public.text.
     private static let remoteMarker = "com.apple.is-remote-clipboard"
     private static let genericText = "public.text"
+    // WebKit and AppKit write these richer copies of a text selection. They are
+    // never read and never replayed. Extracting the checked plain text discards them.
+    private static let discardable: Set<String> = [
+        "com.apple.webarchive","com.apple.WebKit.custom-pasteboard-data","com.apple.flat-rtfd"
+    ]
+    static let privateCategory = "Private clipboard content"
     private static let sourceURL = "org.chromium.source-url"
     private static let sourceFrame = "org.chromium.internal.source-rfh-token"
 
@@ -91,6 +97,17 @@ struct ClipboardSnapshot: Sendable {
     // Every item holds raster image data and nothing else. Image bytes are never
     // read, so there is no text to scan and the original may be replayed.
     private let imagesOnly: Bool
+    // A rich copy was left unread. The original can never be replayed.
+    private let formatsDropped: Bool
+    // The source app marked the content as concealed, e.g. a password manager.
+    private let concealed: Bool
+
+    /// The pasteboard types whose bytes are fetched. Every other type is recorded
+    /// by name only.
+    static func reads(_ key: String) -> Bool {
+        plain.contains(key) || rich.contains(key) || key == smartPaste || key == sourceURL ||
+            key == sourceFrame || key == linkPreview || key == remoteMarker || key == genericText
+    }
 
     @MainActor static func capture(_ board: NSPasteboard, version: Int) throws -> Self {
         guard board.changeCount == version else { throw Failure.changed }
@@ -104,9 +121,7 @@ struct ClipboardSnapshot: Sendable {
             for type in types {
                 let key = type.rawValue
                 // Never resolve files, attachments, promises or opaque providers.
-                guard plain.contains(key) || rich.contains(key) || key == smartPaste ||
-                      key == sourceURL || key == sourceFrame || key == linkPreview ||
-                      key == remoteMarker || key == genericText else {
+                guard reads(key) else {
                     representations[key] = Data()
                     continue
                 }
@@ -140,6 +155,8 @@ struct ClipboardSnapshot: Sendable {
         var combined = [String]()
         var copy: String?
         var mayCopy = items.count == 1
+        var dropped = false
+        var marked = false
         let images = !items.isEmpty && items.count <= 16 && items.allSatisfy { item in
             (1...16).contains(item.count) && item.keys.contains(where:Self.isRaster)
                 && item.keys.allSatisfy { Self.isRaster($0) || $0 == Self.remoteMarker && item[$0]?.isEmpty == true }
@@ -175,13 +192,19 @@ struct ClipboardSnapshot: Sendable {
                     preview = strings
                     continue
                 }
+                if Self.discardable.contains(key) {
+                    dropped = true
+                    continue
+                }
                 guard Self.plain.contains(key) || Self.rich.contains(key) else {
                     issue = "Unsupported clipboard content"
                     complete = false
+                    // Transient and generated markers ask clipboard history to skip an
+                    // entry. Only a concealed or password marker declares private data.
                     let name = key.lowercased()
-                    if (name.hasPrefix("org.nspasteboard.") && name != "org.nspasteboard.source")
-                        || name.contains("concealed") || name.contains("transient") || name.contains("password") {
+                    if name.contains("concealed") || name.contains("password") {
                         mayCopy = false
+                        marked = true
                     }
                     continue
                 }
@@ -207,9 +230,9 @@ struct ClipboardSnapshot: Sendable {
                 if Self.rich.contains(key) {
                     rich[key] = text
                 } else if let plainValue, !plainValue.utf8.elementsEqual(text.utf8) {
+                    // Every plain alternative is scanned. Extraction uses the UTF-8 one.
                     scans.append(Candidate(text:text,source:.plain))
                     issue = "Different clipboard representations"
-                    mayCopy = false
                 } else if plainValue == nil {
                     scans.append(Candidate(text:text,source:.plain))
                     plainValue = text
@@ -226,7 +249,6 @@ struct ClipboardSnapshot: Sendable {
                 scans.append(Candidate(text:url,source:.link))
                 if let plainValue, !plainValue.utf8.elementsEqual(url.utf8) {
                     issue = "Different clipboard representations"
-                    mayCopy = false
                 }
             }
             if let preview {
@@ -240,8 +262,10 @@ struct ClipboardSnapshot: Sendable {
             if let html = rich["public.html"] { scans.append(Candidate(text:html,source:.html,plain:plainValue)) }
             if let rtf = rich["public.rtf"] { scans.append(Candidate(text:rtf,source:.rtf,plain:plainValue)) }
             if let value = plainValue ?? rich["public.url"] { combined.append(value) }
-            if let plainValue, !plainValue.isEmpty, item["public.utf8-plain-text"] == Data(plainValue.utf8) {
-                copy = plainValue
+            // Only bytes scanned above qualify: a skipped or undecodable alternative
+            // already disabled extraction.
+            if let bytes = item["public.utf8-plain-text"], !bytes.isEmpty, let text = String(data:bytes,encoding:.utf8) {
+                copy = text
             }
         }
         if !images && (!complete || scans.isEmpty) { issue = issue ?? "Incomplete scan" }
@@ -253,6 +277,8 @@ struct ClipboardSnapshot: Sendable {
         plainCopyText = mayCopy ? copy : nil
         problem = issue
         imagesOnly = images
+        formatsDropped = dropped
+        concealed = marked
         stamp = Stamp(version:version,digest:Data(hash.finalize()),bytes:size,
                       canReplay:complete && (images || !scans.isEmpty))
     }
@@ -316,23 +342,27 @@ struct ClipboardSnapshot: Sendable {
             return Assessment(finding:Finding(verdict:.allow,category:"Image",method:"No text to scan"),
                               source:.image,original:true)
         }
+        if concealed {
+            return Assessment(finding:Finding(verdict:.block,category:Self.privateCategory,method:"Source app marker"),
+                              source:.formats,original:false)
+        }
         var pending: (Finding,Source)?
-        var issue = problem
-        var original = stamp.canReplay
-        var canExtract = plainCopyText != nil
+        var issue = problem ?? (formatsDropped ? "Unverified rich formatting" : nil)
+        var original = stamp.canReplay && !formatsDropped
+        let canExtract = plainCopyText != nil
         var scans = [Candidate]()
         var blocked: (Finding,Source)?
-        var plainFlagged = false
         var plainChecked = false
         var plainNeedsDecision = false
-        var unsupportedFormatting = false
+        var unsupportedFormatting = formatsDropped
+        // A known difference between representations. Extracting the checked plain
+        // text stays possible, but never automatically.
+        var conflict = false
         func record(_ finding: Finding, _ source: Source) {
             if source == .plain {
                 plainChecked = true
                 if finding.verdict != .allow { plainNeedsDecision = true }
             }
-            if source == .plain && finding.verdict != .allow && finding.method != "Scan limit"
-                && finding.method != "Size limit" { plainFlagged = true }
             switch finding.verdict {
             case .block: blocked = blocked ?? (finding,source)
             case .review: pending = pending ?? (finding,source)
@@ -373,7 +403,7 @@ struct ClipboardSnapshot: Sendable {
                 let sameLayout = plainLayout == Self.layout(parsed.text) || plainLayout == Self.layout(parsed.compact)
                 if (!standard && !compact && !sameLayout) || !parsed.equivalent {
                     issue = "Different clipboard representations"
-                    canExtract = false
+                    conflict = true
                 }
             case .rtf:
                 scans.append(item)
@@ -386,7 +416,7 @@ struct ClipboardSnapshot: Sendable {
                 if item.plain?.utf8.elementsEqual(decoded.utf8) != true {
                     scans.append(Candidate(text:decoded,source:.rtf))
                     issue = "Different clipboard representations"
-                    canExtract = false
+                    conflict = true
                 }
             default: scans.append(item)
             }
@@ -395,10 +425,11 @@ struct ClipboardSnapshot: Sendable {
             guard !Task.isCancelled else { return nil }
             let standalone = item.source == .link || item.source == .attribute
             let links = WebLinks.inspect(item.text,standalone:standalone)
+            // Only a URL representation can be unverifiable. The plain text,
+            // scanned on its own, may still be extracted.
             if links.invalid {
                 issue = "Unverified link"
                 original = false
-                canExtract = false
             }
             let linkSource: Source = item.source == .plain ? .plain : .link
             if links.userInfo {
@@ -414,7 +445,9 @@ struct ClipboardSnapshot: Sendable {
             record(Scanner.scan(item.text,vault:vault),item.source)
         }
         guard !Task.isCancelled else { return nil }
-        let sensitive = !original && canExtract && plainFlagged ? stamp : nil
+        // A warning on the plain text itself, including a scan limit, can only
+        // be overridden by the explicit one-time sensitive action.
+        let sensitive = !original && canExtract && plainNeedsDecision ? stamp : nil
         let textOnly = !original && canExtract && plainChecked && !plainNeedsDecision ? stamp : nil
         if let (finding,source) = blocked {
             return Assessment(finding:finding,source:source,original:original,sensitivePaste:sensitive,textOnlyPaste:textOnly)
@@ -426,7 +459,7 @@ struct ClipboardSnapshot: Sendable {
         if let issue {
             // Only a clean, single UTF-8 alternative can bypass a formatting prompt.
             // Initial capture issues, conflicts and scanner findings never qualify.
-            let clean = unsupportedFormatting && problem == nil && canExtract && plainChecked && !plainNeedsDecision
+            let clean = unsupportedFormatting && problem == nil && !conflict && canExtract && plainChecked && !plainNeedsDecision
             return Assessment(finding:Finding(verdict:.review,category:issue,method:"Clipboard inspection"),
                               source:.formats,original:original,plainCopy:!original && canExtract ? stamp : nil,
                               formattingOnly:clean)
