@@ -34,6 +34,30 @@ struct ClipboardChecks {
             if got?.finding.verdict != result { print("FAIL",name, String(describing:got?.finding.verdict)); exit(1) }
         }
         let base = ClipboardSnapshot(version:1,items:cases[0].1)
+        let safeFormat = ["public.utf8-plain-text":plain,"public.html":Data("<span class=\"theme-dark\">safe</span>".utf8)]
+        let alternative = ClipboardSnapshot(version:10,items:[safeFormat])
+        let fallback = await alternative.inspect(vault:v,ai:false)
+        precondition(fallback?.automaticDelivery(stripFormatting:false) == .ask)
+        precondition(fallback?.automaticDelivery(stripFormatting:true) == .plain(alternative.stamp))
+        let ordinary = await base.inspect(vault:v,ai:false)
+        precondition(ordinary?.automaticDelivery(stripFormatting:true) == .original)
+        for entry in [
+            ["public.utf8-plain-text":token],
+            ["public.html":Data("<p>other</p>".utf8)],
+            ["public.html":Data("<div hidden>\(secret)</div>".utf8)],
+            ["public.html":Data("<span style=\"color:#222\">other</span>".utf8)],
+            ["public.utf8-plain-text":Data("password=changeme".utf8)],
+            ["public.rtf":Data(#"{\rtf1\ansi different}"#.utf8)],
+            ["public.utf16-plain-text":Data([1])],
+            ["public.png":Data([1])],
+            ["org.nspasteboard.ConcealedType":Data()],
+            ["org.chromium.internal.source-rfh-token":Data([1])]
+        ] {
+            let snap = ClipboardSnapshot(version:10,items:[safeFormat.merging(entry){ _,new in new }])
+            let result = await snap.inspect(vault:v,ai:false)
+            precondition(result?.automaticDelivery(stripFormatting:true) == .ask)
+        }
+        print("PASS automatic delivery, opt-out and protected alternatives")
         precondition(base.stamp != ClipboardSnapshot(version:2,items:cases[0].1).stamp)
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[2].1).stamp)
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[4].1).stamp)
@@ -181,6 +205,28 @@ struct ClipboardChecks {
             throw NativeFailure(reason:"accepted a stale generation")
         } catch ClipboardSnapshot.Failure.changed { }
         print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
+
+        for change in [true,false] {
+            let styled = NSPasteboardItem()
+            try require(styled.setData(plain,forType:.string) &&
+                        styled.setString("<span class=\"theme-dark\">safe</span>",forType:.html)
+                        && pb.writeObjects([styled]), "format fixture unavailable")
+            let snapshot = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let result = await snapshot.inspect(vault:vault,ai:false)
+            guard case .plain(let approved) = result?.automaticDelivery(stripFormatting:true) else {
+                throw NativeFailure(reason:"missing plain authorization")
+            }
+            if change {
+                pb.clearContents()
+                try require(pb.setString("new",forType:.string),"could not change clipboard")
+            }
+            let replaced = snapshot.replaceWithPlain(on:pb,authorized:approved)
+            try require((replaced != nil) == !change && pb.string(forType:.string) == (change ? "new" : "safe")
+                        && pb.pasteboardItems?.first?.types == [.string], "unexpected automatic replacement")
+            try require(snapshot.replaceWithPlain(on:pb,authorized:approved) == nil,"stale replacement allowed")
+            pb.clearContents()
+        }
+        print("PASS checked text only, changed clipboard preserved and stale approval rejected")
 
         let smart = NSPasteboard.PasteboardType("NeXT smart paste pasteboard type")
         for payload in [Data(), Data([1])] {

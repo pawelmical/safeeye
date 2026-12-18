@@ -24,6 +24,20 @@ struct EverydayChecks {
             }
         }
         let phrase = "Jak będzie wyglądać formularz? Pokaż przykładowy widok."
+        for (index,style) in [
+            "color: rgb(32, 32, 32);", "background-color: #222;", "color:#EFEFEF; background-color:rgba(0,0,0,0.8)",
+            "white-space: pre-wrap; color: #eee; font-weight: 600;", "font-size: 14px; font-style: italic; color: white"
+        ].enumerated() {
+            let markup = "<p dir=\"ltr\"><span style=\"\(style)\">\(phrase)</span></p>"
+            await check("colors",index,[plain:phrase,html:markup],.allow)
+            await check("colors-secret",index,[plain:phrase,html:markup.replacingOccurrences(of:phrase,with:token)],.block)
+            await check("colors-divergent",index,[plain:"other",html:markup],.review)
+        }
+        for (index,bad) in ["color:var(--private)", "background:url(https://example.invalid/x)",
+                            "color:#fff\" onclick=\"alert(1)", "color: #fff; display: none", "color: #fff; /*x*/"].enumerated() {
+            await check("active-style",index,[plain:"safe",html:"<span style=\"\(bad)\">safe</span>"],.review,
+                        copy:true)
+        }
         // Observed on an isolated NSPasteboard after declaring the legacy smart paste type.
         let smart = "dyn.ah62d4rv4gu8y63n2nuuhg5pbsm4ca6dbsr4gnkduqf31k3pcr7u1e3basv61a3k"
         let styled = "<meta charset='utf-8'><span style=\"white-space: pre-wrap;\">\(phrase)</span>"

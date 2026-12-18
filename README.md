@@ -38,6 +38,11 @@ your Mac. See the [test record](docs/Results.md) for failed attempts and limitat
   JWT, bearer tokens, private keys, configuration values and Pushover.
 - Protected Secrets for exact matches to user-registered values.
 - Optional Apple on-device classification of ambiguous cases. Off by default.
+- **Settings → Use plain text when formatting can’t be verified** is off by
+  default. Enable it to paste checked plain text without a formatting prompt
+  when the HTML or RTF reader cannot verify the formatting. This replaces
+  the clipboard permanently, even if the destination later rejects the paste.
+  Detected credentials and conflicting decoded text still require a decision.
 - **Cancel** stops the paste. **Continue Once** requests one paste into
   the original field. **Copy Redacted Text** replaces the entire
   clipboard with `[REDACTED]` without pasting.

@@ -60,15 +60,56 @@ struct SimpleHTML {
     var equivalent = true
     private static let inline: Set<String> = ["span","code","strong","em","b","i","u","s","kbd","small"]
     private static let blocks: Set<String> = ["p","div","pre","blockquote","li","ul","ol"]
-    private static let directed: [String:String] = {
-        var result = [String:String]()
-        for name in blocks.union(inline) {
-            for direction in ["ltr","rtl","auto"] {
-                result["\(name) dir=\"\(direction)\""] = name
+    // Only preserve inert typography with bounded, closed value grammars.
+    // No CSS evaluation, resource references, escapes or arbitrary identifiers.
+    private static let color = try! NSRegularExpression(
+        pattern: #"\A(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|rgba)\( *[0-9]{1,3} *, *[0-9]{1,3} *, *[0-9]{1,3}(?: *, *(?:0|1|0?\.[0-9]{1,4}))? *\)|black|white|transparent|inherit|currentcolor)\z"#)
+    private static let size = try! NSRegularExpression(pattern:#"\A[0-9]{1,3}(?:\.[0-9]{1,3})?(?:px|pt|em|rem|%)\z"#)
+
+    private static func typography(_ value: Substring) -> Bool {
+        let declarations = value.split(separator:";")
+        guard (1...24).contains(declarations.count) else { return false }
+        for declaration in declarations {
+            let parts = declaration.split(separator:":",maxSplits:1)
+            guard parts.count == 2 else { return false }
+            let name = parts[0].trimmingCharacters(in:.whitespaces).lowercased()
+            let argument = parts[1].trimmingCharacters(in:.whitespaces).lowercased()
+            let range = NSRange(argument.startIndex...,in:argument)
+            let accepted = switch name {
+            case "color","background-color": color.firstMatch(in:argument,range:range) != nil
+            case "font-size": size.firstMatch(in:argument,range:range) != nil
+            case "font-style": ["normal","italic","oblique"].contains(argument)
+            case "font-weight": ["normal","bold","100","200","300","400","500","600","700","800","900"].contains(argument)
+            case "white-space": ["normal","pre","pre-wrap","pre-line","break-spaces","nowrap"].contains(argument)
+            default: false
             }
+            if !accepted { return false }
         }
-        return result
-    }()
+        return true
+    }
+
+    private static func presentationTag(_ raw: String) -> String? {
+        guard raw.utf8.count <= 2048, let space = raw.firstIndex(of:" ") else { return nil }
+        let name = String(raw[..<space])
+        guard blocks.contains(name) || inline.contains(name) else { return nil }
+        var attributes = raw[space...]
+        var seen = Set<String>()
+        while !attributes.isEmpty {
+            guard attributes.first == " ", let eq = attributes.firstIndex(of:"=") else { return nil }
+            let key = String(attributes[..<eq].dropFirst())
+            let rest = attributes[eq...].dropFirst()
+            guard seen.insert(key).inserted, let quote = rest.first, quote == "\"" || quote == "'",
+                  let end = rest.dropFirst().firstIndex(of:quote) else { return nil }
+            let value = rest[..<end].dropFirst()
+            switch key {
+            case "dir" where ["ltr","rtl","auto"].contains(String(value)): break
+            case "style" where typography(value): break
+            default: return nil
+            }
+            attributes = rest[end...].dropFirst()
+        }
+        return name
+    }
     private static let entities = ["amp":"&","lt":"<","gt":">","quot":"\"","apos":"'","nbsp":"\u{a0}"]
 
     private static func unescape(_ bytes: ArraySlice<UInt8>) -> String? {
@@ -138,7 +179,7 @@ struct SimpleHTML {
             tags += 1
             guard tags <= 2048, let end = bytes[(i+1)...].prefix(8192).firstIndex(of:62) else { return nil }
             let rawTag = String(decoding:bytes[(i+1)..<end],as:UTF8.self)
-            let tag = directed[rawTag] ?? rawTag
+            let tag = presentationTag(rawTag) ?? rawTag
             i = end+1
             if tag.hasPrefix("/") {
                 let name = String(tag.dropFirst())
@@ -169,9 +210,6 @@ struct SimpleHTML {
                     lineBreak = true
                 }
                 stack.append(tag)
-            } else if tag == #"span style="white-space: pre-wrap;""# ||
-                      tag == #"span style="white-space: pre;""# {
-                stack.append("span")
             } else if ["word","keyword","operator","punctuation","comment","string","number","identifier"]
                 .contains(where: { tag == "span data-token=\"\($0)\"" }) {
                 stack.append("span")

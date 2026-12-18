@@ -12,7 +12,7 @@ struct FixtureChecks {
         precondition(board.setString("different",forType:.string))
         precondition(Fixture.version(board,expected:"SafeEye-1") == nil)
         precondition(board.changeCount != version)
-        for id in 1...6 {
+        for id in 1...7 {
             let (value,types) = Fixture.sample(id,mixed:true)
             guard let stamp = Fixture.write(board,types:types), board.changeCount == stamp,
                   board.string(forType:.string) == value else {
@@ -20,7 +20,7 @@ struct FixtureChecks {
                 exit(1)
             }
         }
-        print("PASS six receiver layouts on a private pasteboard")
+        print("PASS seven receiver layouts on a private pasteboard")
         print("PASS fixture replacement before selection and generation drift")
     }
 }

@@ -30,6 +30,19 @@ struct TransactionChecks {
         test("plain continuation needs a decision") { p,id in
             p.advance(id,.inspecting,epoch:1) && p.advance(id,.validating,epoch:1) && !p.advance(id,.replacingPlain,epoch:1)
         }
+        test("plain preference authorizes one replacement only") { p,id in
+            p.advance(id,.inspecting,epoch:1) && p.validatePlainFallback(id,epoch:1)
+                && p.advance(id,.replacingPlain,epoch:1) && !p.validatePlainFallback(id,epoch:1)
+                && p.advance(id,.validating,epoch:1) && !p.advance(id,.replacingPlain,epoch:1)
+        }
+        test("plain preference refuses stale focus") { p,id in
+            p.advance(id,.inspecting,epoch:1) && !p.validatePlainFallback(id,epoch:2)
+        }
+        test("plain preference cannot bypass cancellation") { p,id in
+            _ = p.advance(id,.inspecting,epoch:1)
+            p.cancel()
+            return !p.validatePlainFallback(id,epoch:1)
+        }
         test("replacement revalidates") { p,id in replace(&p,id) && !p.advance(id,.replaying,epoch:1) }
         test("replacement stale focus") { p,id in replace(&p,id) && !p.advance(id,.validating,epoch:2) }
         test("replacement expires") { p,id in replace(&p,id) && !p.advance(id,.validating,epoch:1,now:start + .seconds(25)) }

@@ -1,3 +1,24 @@
+# Formatting and plain text fallback · 18 December 2026
+
+On 69e1812 all five new matching color examples required review. The
+new run passed 278 everyday cases, 248 scanner cases, 36 transaction
+scenarios and the full Stage A script. Both targets built in Debug and
+Release and passed strict signature verification.
+
+The receiver-only Debug guard used the optional fallback. A selection with
+an unsupported CSS class changed generation and delivered one ordinary edit
+without pressing a button. The guard reported a plain text request. Private
+pasteboard checks verified exact UTF-8 output, refusal after a clipboard
+change and single-use authorization. The mixed batch confirmed 100/100
+edits including 14 dark style fixtures, with no duplicates or unexpected
+edits. Driver acknowledgment latency was 45.91 ms median and 53.53 ms p95.
+
+An unprotected list credential arrived in the negative control. Under
+protection, a credential with an unsupported class was held. AXPress on
+Cancel left the receiver unchanged for 22 seconds. A separate list
+credential reached the receiver once after Continue Once. These are
+directed AppKit tests. Physical pasting in Claude remains unverified.
+
 # Chromium paragraphs and lists · 18 December 2026
 
 The expanded everyday suite moved from 253/258 on 6f560e6 to 258/258.

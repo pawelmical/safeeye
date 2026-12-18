@@ -14,6 +14,9 @@ struct ClipboardSnapshot: Sendable {
         case plain = "Plain text", combined = "Combined text", html = "HTML", rtf = "RTF"
         case link = "Link", title = "Link title", attribute = "HTML link", formats = "Clipboard formats"
     }
+    enum Delivery: Equatable, Sendable {
+        case original, plain(Stamp), ask
+    }
     struct Assessment: Sendable {
         let finding: Finding
         let source: Source
@@ -26,6 +29,14 @@ struct ClipboardSnapshot: Sendable {
         // A finding confined to a discarded representation must never
         // authorize replay of the original or copying a flagged value.
         var textOnlyPaste: Stamp? = nil
+        var formattingOnly = false
+
+        func automaticDelivery(stripFormatting: Bool) -> Delivery {
+            if original && finding.verdict == .allow { return .original }
+            guard stripFormatting, formattingOnly, !original, finding.verdict == .review,
+                  let plainCopy, plainCopy.canReplay else { return .ask }
+            return .plain(plainCopy)
+        }
     }
     private struct Candidate: Sendable {
         let text: String
@@ -222,6 +233,7 @@ struct ClipboardSnapshot: Sendable {
         var plainFlagged = false
         var plainChecked = false
         var plainNeedsDecision = false
+        var unsupportedFormatting = false
         func record(_ finding: Finding, _ source: Source) {
             if source == .plain {
                 plainChecked = true
@@ -242,6 +254,7 @@ struct ClipboardSnapshot: Sendable {
                 guard let parsed = SimpleHTML.parse(item.text) else {
                     scans.append(item)
                     issue = "Unverified HTML formatting"
+                    unsupportedFormatting = true
                     original = false
                     continue
                 }
@@ -269,6 +282,7 @@ struct ClipboardSnapshot: Sendable {
                 scans.append(item)
                 guard let decoded = SimpleRTF.decode(item.text) else {
                     issue = "Unverified RTF formatting"
+                    unsupportedFormatting = true
                     original = false
                     continue
                 }
@@ -313,8 +327,12 @@ struct ClipboardSnapshot: Sendable {
             return Assessment(finding:result,source:source,original:original,sensitivePaste:sensitive,textOnlyPaste:textOnly)
         }
         if let issue {
+            // Only a clean, single UTF-8 alternative can bypass a formatting prompt.
+            // Initial capture issues, conflicts and scanner findings never qualify.
+            let clean = unsupportedFormatting && problem == nil && canExtract && plainChecked && !plainNeedsDecision
             return Assessment(finding:Finding(verdict:.review,category:issue,method:"Clipboard inspection"),
-                              source:.formats,original:original,plainCopy:!original && canExtract ? stamp : nil)
+                              source:.formats,original:original,plainCopy:!original && canExtract ? stamp : nil,
+                              formattingOnly:clean)
         }
         return Assessment(finding:Finding(verdict:.allow,category:"Plain text",method:"Local scan"),
                           source:.plain,original:original)

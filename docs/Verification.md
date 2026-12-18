@@ -157,6 +157,13 @@ Require a hold, a decision, the expected number of requests and the
 receiver result. Check driver stdout directly, since open can exit zero
 even when the driver fails. AXPress does not test physical mouse routing.
 
+To test automatic plain fallback, add `-stripFormatting YES` to the Debug
+guard arguments. Use `--arm-format` with `--check-plain` **without** AXPress.
+Require a new clipboard generation, a single ordinary edit, and a guard
+report of "Plain text paste requested" without a held paste. Repeat with
+`--arm-format-secret` and `--check-cancel --exercise-warning <guard-pid>`.
+Require a held paste, a Cancel decision and no receiver edit for 22 seconds.
+
 Use Extra format to repeat manually. Copy Plain Text must leave the field
 unchanged until another shortcut. Cancel must leave both field and clipboard
 unchanged. After switching fields or changing the clipboard, neither action

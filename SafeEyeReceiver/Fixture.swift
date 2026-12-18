@@ -3,7 +3,7 @@ import AppKit
 enum Fixture {
     static let prefix = "https://example.invalid/"
     static func sample(_ serial: Int, mixed: Bool) -> (String,[String:Data]) {
-        let variant = mixed ? serial % 6 : 0
+        let variant = mixed ? serial % 7 : 0
         let text = ((3...4).contains(variant) ? prefix : "") + "SafeEye-\(serial)"
         var types = ["public.utf8-plain-text":Data(text.utf8)]
         switch variant {
@@ -16,6 +16,9 @@ enum Fixture {
             types["public.url-name"] = Data("Documentation".utf8)
         case 4: types["public.html"] = Data("<a href=\"\(text)\">\(text)</a>".utf8)
         case 5: types = list(text)
+        case 6:
+            types = list(text)
+            types["public.html"] = Data("<span style=\"color: #eee; background-color: rgb(32, 32, 32);\">\(text)</span>".utf8)
         default: break
         }
         return (text,types)

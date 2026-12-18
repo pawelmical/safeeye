@@ -40,6 +40,12 @@ struct PastePolicy {
         return true
     }
 
+    mutating func validatePlainFallback(_ id: UInt64, epoch: UInt64) -> Bool {
+        guard phase == .inspecting, advance(id,.validating,epoch:epoch) else { return false }
+        mayReplace = true
+        return true
+    }
+
     mutating func consume(_ id: UInt64, epoch: UInt64, expected: Int64, tag: Int64, sameVersion: Bool) -> Bool {
         guard phase == .replaying, expected == tag, sameVersion else { return false }
         return advance(id,.finished,epoch:epoch)
