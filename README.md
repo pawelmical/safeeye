@@ -245,7 +245,10 @@ See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 ## Security limitations
 
 Typing, menu pastes, other shortcuts, file access by agents and rich paste
-encodings can evade detection. Image-only pastes are not scanned, so a
+encodings can evade detection. While another app holds secure input, for
+example Terminal with Secure Keyboard Entry on, macOS hides ⌘V from SafeEye.
+The menu then shows **Secure input hides ⌘V**. If macOS disables the
+keyboard check, SafeEye restarts it within about five seconds. Image-only pastes are not scanned, so a
 screenshot of a credential is not detected. Link preview images are not read either.
 SafeEye checks HTTP(S), mailto and tel links and one layer of
 percent encoding. Simple HTML and RTF may pass when the decoded text

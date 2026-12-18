@@ -46,6 +46,8 @@ separately. Verify that changing the field, window, active app or clipboard
 while a warning is open prevents replay. Repeat rapidly. Record OS, app
 version, permissions, counts and outcome, never the clipboard contents.
 Check status after revoking Accessibility, disabling the tap and restarting.
+Turn on Secure Keyboard Entry in Terminal, switch to a selected app and
+confirm the menu shows "Secure input hides ⌘V" and a one-time notice.
 Restore permissions manually only if intended. Verify Launch at login by
 signing out and in only when convenient.
 
@@ -164,6 +166,9 @@ front. Only use these flags with the synthetic fixtures.
 | `--arm-link-preview` | `--expect-ordinary` | Safari link shape (text, URL and a LinkPresentation archive): guard metrics show `Paste requested` with no `Paste held`, no warning panel, and one ordinary delivery within 3 seconds with an unchanged generation |
 | `--arm-history-marker` | `--check-plain` with `--exercise-warning <guard-pid>` | Plain text with a clipboard history marker (`org.nspasteboard.TransientType`): a held paste, a Continue as Plain Text button, one request, a new generation and one ordinary delivery |
 | `--arm-safari-selection` | `--check-plain` without AXPress, guard `-stripFormatting YES` | Safari selection shape (web archive, WebKit data, unparsable HTML, text): guard reports `Plain text paste requested` with no `Paste held`, a new generation and one ordinary delivery |
+| `--arm-list-secret` | `--check-cancel --exercise-warning <guard-pid>`, guard `--debug-disable-taps-after 4`, driver after 10 s | Guard reports `Tap disabled by input · protection restarted`, then holds and cancels the secret |
+| `--arm-hold` then `--arm-list-secret` | `--check-hold`, then `--check-cancel --exercise-warning <guard-pid>`, guard `--debug-stall-once` | The first ⌘V blocks the callback for 3 s and macOS disables the process tap without notice. The health check reports `Tap disabled · protection restarted` within 5 s and the second paste is held |
+| `--arm-hold` | `--expect-delivery` while a helper process calls `EnableSecureEventInput` | Negative control: guard reports `Secure input on · ⌘V hidden`, never sees the shortcut, and the synthetic secret arrives. Repeat after `Secure input off`: the secret is held |
 
 For these last four button cases, append `--exercise-warning <guard-pid>`
 to the Debug driver arguments to press the real button using AXPress. Use
