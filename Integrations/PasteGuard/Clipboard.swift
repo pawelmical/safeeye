@@ -13,7 +13,7 @@ struct ClipboardSnapshot: Sendable {
     enum Source: String, Sendable {
         case plain = "Plain text", combined = "Combined text", html = "HTML", rtf = "RTF"
         case link = "Link", title = "Link title", attribute = "HTML link", formats = "Clipboard formats"
-        case image = "Image"
+        case image = "Image", preview = "Link preview"
     }
     enum Delivery: Equatable, Sendable {
         case original, plain(Stamp), ask
@@ -59,6 +59,13 @@ struct ClipboardSnapshot: Sendable {
         else { return false }
         return raster.contains(type.identifier)
     }
+    // Safari adds a keyed archive with the page title, summary and icons beside a
+    // copied link. Only its property list is read and no class is instantiated.
+    private static let linkPreview = "com.apple.linkpresentation.metadata"
+    // Universal Clipboard marks text from another device with an empty flag and
+    // repeats the UTF-8 text as public.text.
+    private static let remoteMarker = "com.apple.is-remote-clipboard"
+    private static let genericText = "public.text"
     private static let sourceURL = "org.chromium.source-url"
     private static let sourceFrame = "org.chromium.internal.source-rfh-token"
 
@@ -98,11 +105,18 @@ struct ClipboardSnapshot: Sendable {
                 let key = type.rawValue
                 // Never resolve files, attachments, promises or opaque providers.
                 guard plain.contains(key) || rich.contains(key) || key == smartPaste ||
-                      key == sourceURL || key == sourceFrame else {
+                      key == sourceURL || key == sourceFrame || key == linkPreview ||
+                      key == remoteMarker || key == genericText else {
                     representations[key] = Data()
                     continue
                 }
-                guard let data = item.data(forType:type), data.count <= remaining else { throw Failure.incomplete }
+                guard let data = item.data(forType:type) else { throw Failure.incomplete }
+                // A preview with a large image keeps the earlier review instead of failing the paste.
+                if key == linkPreview && data.count > remaining {
+                    representations[key] = Data()
+                    continue
+                }
+                guard data.count <= remaining else { throw Failure.incomplete }
                 remaining -= data.count
                 representations[key] = data
             }
@@ -126,14 +140,17 @@ struct ClipboardSnapshot: Sendable {
         var combined = [String]()
         var copy: String?
         var mayCopy = items.count == 1
-        let images = !items.isEmpty && items.count <= 16
-            && items.allSatisfy { (1...16).contains($0.count) && $0.keys.allSatisfy(Self.isRaster) }
+        let images = !items.isEmpty && items.count <= 16 && items.allSatisfy { item in
+            (1...16).contains(item.count) && item.keys.contains(where:Self.isRaster)
+                && item.keys.allSatisfy { Self.isRaster($0) || $0 == Self.remoteMarker && item[$0]?.isEmpty == true }
+        }
         for item in items.prefix(16) {
             guard (1...16).contains(item.count) else { complete = false; continue }
             append(Data([UInt8(item.count)]))
             var plainValue: String?
             var rich = [String:String]()
             var origin: String?
+            var preview: [String]?
             for key in item.keys.sorted() {
                 let bytes = item[key]!
                 guard bytes.count <= Self.maximum - size else { complete = false; mayCopy = false; continue }
@@ -151,6 +168,13 @@ struct ClipboardSnapshot: Sendable {
                 // A missing payload must never be synthesized as an empty hint.
                 if key == Self.smartPaste, bytes.isEmpty,
                    Self.plain.contains(where: { item[$0]?.isEmpty == false }) { continue }
+                if key == Self.remoteMarker, bytes.isEmpty,
+                   Self.plain.contains(where: { item[$0]?.isEmpty == false }) { continue }
+                if key == Self.genericText, !bytes.isEmpty, item["public.utf8-plain-text"] == bytes { continue }
+                if key == Self.linkPreview, let strings = Self.previewStrings(bytes) {
+                    preview = strings
+                    continue
+                }
                 guard Self.plain.contains(key) || Self.rich.contains(key) else {
                     issue = "Unsupported clipboard content"
                     complete = false
@@ -205,6 +229,10 @@ struct ClipboardSnapshot: Sendable {
                     mayCopy = false
                 }
             }
+            if let preview {
+                for text in preview { scans.append(Candidate(text:text,source:.preview)) }
+                if rich["public.url"] == nil { issue = "Unverified link preview"; complete = false }
+            }
             if let title = rich["public.url-name"] {
                 scans.append(Candidate(text:title,source:.title))
                 if rich["public.url"] == nil { issue = "Unverified link title"; complete = false }
@@ -227,6 +255,29 @@ struct ClipboardSnapshot: Sendable {
         imagesOnly = images
         stamp = Stamp(version:version,digest:Data(hash.finalize()),bytes:size,
                       canReplay:complete && (images || !scans.isEmpty))
+    }
+
+    /// Returns every string in a keyed archive for scanning: title, summary, URLs and
+    /// class names. Image data, numbers and references are skipped. No object is decoded.
+    private static func previewStrings(_ data: Data) -> [String]? {
+        guard !data.isEmpty,
+              let root = try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any],
+              root["$archiver"] as? String == "NSKeyedArchiver",
+              let objects = root["$objects"] as? [Any], objects.count <= 4096 else { return nil }
+        var strings = [String]()
+        var pending: [Any] = [root]
+        var visited = 0
+        while let next = pending.popLast() {
+            visited += 1
+            guard visited <= 16384 else { return nil }
+            switch next {
+            case let text as String: if text != "$null" { strings.append(text) }
+            case let list as [Any]: pending.append(contentsOf:list)
+            case let map as [String:Any]: pending.append(contentsOf:map.values)
+            default: break
+            }
+        }
+        return strings
     }
 
     @MainActor func replaceWithPlain(on board: NSPasteboard, authorized: Stamp?) -> Stamp? {

@@ -1,4 +1,7 @@
 import AppKit
+#if DEBUG
+import LinkPresentation
+#endif
 
 // This target has no dependency on the scanner. Only text-change notifications
 // count as delivery. Edit/Paste goes through the normal responder chain.
@@ -90,7 +93,9 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         let extra = CommandLine.arguments.contains("--arm-extra")
         let everyday = CommandLine.arguments.contains("--arm-mixed")
         let image = CommandLine.arguments.contains("--arm-image")
-        if hold || sensitive || extra || everyday || format || image || CommandLine.arguments.contains("--arm-series") {
+        let linkPreview = CommandLine.arguments.contains("--arm-link-preview")
+        if hold || sensitive || extra || everyday || format || image || linkPreview
+            || CommandLine.arguments.contains("--arm-series") {
             Task { @MainActor in
                 let deadline = ContinuousClock.now + .seconds(3)
                 while !NSApp.isActive || !windows[0].isKeyWindow || fields[0].currentEditor() == nil
@@ -106,6 +111,18 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                           let version = Fixture.write(.general,types:["public.tiff":tiff])
                     else { fail("Fixture unavailable"); return }
                     // A text field ignores image data, so a delivered paste leaves it unchanged.
+                    report("Ready for hold · generation \(version)")
+                } else if linkPreview {
+                    // The shape Safari writes for a copied address: text, URL and a link preview archive.
+                    let link = Fixture.prefix + "SafeEye-1"
+                    let metadata = LPLinkMetadata()
+                    metadata.url = URL(string:link)
+                    metadata.originalURL = metadata.url
+                    metadata.title = "Documentation"
+                    guard let archive = try? NSKeyedArchiver.archivedData(withRootObject:metadata,requiringSecureCoding:true),
+                          let version = Fixture.write(.general,types:["public.utf8-plain-text":Data(link.utf8),
+                              "public.url":Data(link.utf8),"com.apple.linkpresentation.metadata":archive])
+                    else { fail("Fixture unavailable"); return }
                     report("Ready for hold · generation \(version)")
                 } else if format || formatSecret {
                     let value = formatSecret ? marker : "SafeEye-1"

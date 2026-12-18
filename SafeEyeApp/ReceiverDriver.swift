@@ -8,11 +8,13 @@ import ApplicationServices
 enum ReceiverDriver {
     static func run() {
         let negative = CommandLine.arguments.contains("--expect-delivery")
+        // One ordinary fixture delivered as the original, without a warning or a new generation.
+        let ordinary = CommandLine.arguments.contains("--expect-ordinary")
         let plain = CommandLine.arguments.contains("--check-plain")
         let sensitive = CommandLine.arguments.contains("--check-sensitive")
         let once = CommandLine.arguments.contains("--check-once")
         let cancel = CommandLine.arguments.contains("--check-cancel")
-        let hold = negative || plain || once || sensitive || cancel || CommandLine.arguments.contains("--check-hold")
+        let hold = negative || ordinary || plain || once || sensitive || cancel || CommandLine.arguments.contains("--check-hold")
         let initial = sensitive ? "Ready for sensitive continuation" :
             plain ? "Ready for plain continuation" : hold ? "Ready for hold" : "Ready for shortcut 1 of 100"
         let path = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("SafeEyeReceiver.app")
@@ -122,14 +124,14 @@ enum ReceiverDriver {
             }
             if hold {
                 if let index = CommandLine.arguments.firstIndex(of:"--exercise-warning") {
-                    guard !negative, once || plain || sensitive || cancel, index+1 < CommandLine.arguments.count,
+                    guard !negative, !ordinary, once || plain || sensitive || cancel, index+1 < CommandLine.arguments.count,
                           let pid = pid_t(CommandLine.arguments[index+1]),
                           pressWarning(pid,generation:generation,status:expected+" · generation "+String(generation))
                     else { return result("Test warning unavailable") }
                 }
-                if negative || once || plain || sensitive {
-                    let until = ContinuousClock.now + .seconds(negative ? 3 : 22)
-                    let counts = plain ? "Ordinary 1 · Secret 0" : "Ordinary 0 · Secret 1"
+                if negative || ordinary || once || plain || sensitive {
+                    let until = ContinuousClock.now + .seconds(negative || ordinary ? 3 : 22)
+                    let counts = plain || ordinary ? "Ordinary 1 · Secret 0" : "Ordinary 0 · Secret 1"
                     while ContinuousClock.now < until {
                         guard before.current, let value = attribute(label,kAXValueAttribute) as? String else {
                             return result("Control interrupted")
