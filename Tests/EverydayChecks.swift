@@ -115,6 +115,24 @@ struct EverydayChecks {
             await check("plain-secret",i,[plain:link],.block)
             await check("embedded-link",i,[plain:"Read "+link+" now"],.block)
         }
+        // Ordinary links a strict URL parser rejects must not stop a plain-text paste.
+        for (i,link) in ["https://pl.wikipedia.org/wiki/Łódź", "https://zażółć.example.invalid/strona",
+                         "https://fonts.example.invalid/css?family=Roboto|Open+Sans",
+                         "https://api.example.invalid/items?filter[status]=open", "https://example.invalid/{id}/edit",
+                         "https://example.invalid/sale-100%", "https://example.invalid/q?x=%FF", "https://…",
+                         "Link: [https://example.invalid/docs]", "[https://example.invalid](https://example.invalid)",
+                         "Zobacz https://example.invalid/docs—świetne",
+                         "{\"url\":\"https://example.invalid\",\"email\":\"a@example.invalid\"}",
+                         "<https://example.invalid>a@example.invalid"].enumerated() {
+            await check("text-link",i,[plain:link],.allow)
+        }
+        for (i,link) in ["https://user:pa|ss@example.invalid/Łódź", "[https://a.invalid](https://user:synthetic@a.invalid)",
+                         "https://example.invalid\\@evil.invalid", "https://user%3Asynthetic%40example.invalid/x",
+                         "https://example.invalid/100%?"+token, "https://example.invalid/Łódź?token=Synthetic987",
+                         "https://example.invalid/?x=%0A"+token].enumerated() {
+            await check("text-link-secret",i,[plain:link],.block)
+        }
+        await check("text-link-short-param",0,[plain:"https://example.invalid/a|b?access_token=A3"],.review)
         await check("split",0,[plain:"safe",html:"<p>push<b>over</b>_token="+String(repeating:"aB3",count:10)+"</p>"],.block)
         await check("entity",0,[plain:"safe",html:"<p>pushover_token&#61;"+String(repeating:"aB3",count:10)+"</p>"],.block)
         await check("attr",0,[plain:"safe",html:"<span data-token=\"Synthetic987\">safe</span>"],.block)

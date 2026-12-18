@@ -5,6 +5,10 @@ enum WebLinks {
     private static let links = try! NSRegularExpression(pattern: #"(?i)https?://[^\s<>"']+"#)
     private static let parameter = try! NSRegularExpression(
         pattern: #"(?i)[?&#;](?:(?:api|access|auth|session|refresh|id|pushover)[_-]?)?(?:key|token|password|passwd|secret|authorization)=[^&#;\s]"#)
+    // Browsers end the authority at the first slash, question mark or hash, and an @
+    // before that point introduces user information. This needs no successful parse.
+    // Like the link pattern, whitespace, quotes and angle brackets end the link.
+    private static let authority = try! NSRegularExpression(pattern: #"(?i)https?://[^/?#\s<>"']*@"#)
 
     struct Inspection {
         var decoded = [String]()
@@ -13,13 +17,44 @@ enum WebLinks {
         var sensitiveParameter = false
     }
 
+    /// Decodes every well-formed %XX escape and keeps anything else literally.
+    /// Invalid UTF-8 becomes U+FFFD. A malformed escape hides no characters.
+    static func lenientlyDecoded(_ raw: String) -> String {
+        func hex(_ b: UInt8) -> UInt8? {
+            switch b {
+            case 48...57: b-48
+            case 65...70: b-55
+            case 97...102: b-87
+            default: nil
+            }
+        }
+        let units = Array(raw.utf8)
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(units.count)
+        var i = 0
+        while i < units.count {
+            if units[i] == 37, i+2 < units.count, let high = hex(units[i+1]), let low = hex(units[i+2]) {
+                bytes.append(high << 4 | low)
+                i += 3
+            } else {
+                bytes.append(units[i])
+                i += 1
+            }
+        }
+        return String(decoding:bytes,as:UTF8.self)
+    }
+
     /// The caller also scans the original. Decode once, including fragments and
     /// separators, so escaped assignment names are visible to the same rules.
+    /// A URL representation must parse strictly. A link inside text that a strict
+    /// parser rejects, for example one with unencoded letters such as ł or a `|`,
+    /// is decoded leniently and checked for user information by its authority.
     static func inspect(_ text: String, standalone: Bool) -> Inspection {
         var result = Inspection()
         guard standalone || text.contains("://") else { return result }
         let source = text as NSString
         let range = NSRange(location:0,length:source.length)
+        if authority.firstMatch(in:text,range:range) != nil { result.userInfo = true }
         var count = 0
         links.enumerateMatches(in:text,range:range) { match, _, stop in
             guard let span = match?.range else { return }
@@ -31,18 +66,26 @@ enum WebLinks {
             }
             if standalone && span != range { result.invalid = true }
             let raw = source.substring(with:span)
-            guard let decoded = raw.removingPercentEncoding,
-                  !decoded.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            let decoded: String
+            if let strict = raw.removingPercentEncoding,
+               !strict.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+                decoded = strict
+            } else if standalone {
                 result.invalid = true
                 return
+            } else {
+                decoded = lenientlyDecoded(raw)
             }
             if !decoded.utf8.elementsEqual(raw.utf8) { result.decoded.append(decoded) }
-            if parameter.firstMatch(in:decoded,range:NSRange(decoded.startIndex...,in:decoded)) != nil {
-                result.sensitiveParameter = true
+            let whole = NSRange(decoded.startIndex...,in:decoded)
+            if parameter.firstMatch(in:decoded,range:whole) != nil { result.sensitiveParameter = true }
+            if authority.firstMatch(in:decoded,range:whole) != nil { result.userInfo = true }
+            if !raw.contains("\\"), let url = URLComponents(string:raw,encodingInvalidCharacters:false),
+               let host = url.host, !host.isEmpty {
+                if url.user != nil || url.password != nil { result.userInfo = true }
+            } else if standalone {
+                result.invalid = true
             }
-            guard !raw.contains("\\"), let url = URLComponents(string:raw,encodingInvalidCharacters:false),
-                  let host = url.host, !host.isEmpty else { result.invalid = true; return }
-            if url.user != nil || url.password != nil { result.userInfo = true }
         }
         if standalone && count != 1 { result.invalid = true }
         return result

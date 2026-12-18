@@ -23,9 +23,14 @@ in total. UTF-8, native UTF-16 and external UTF-16 with BOM are decoded.
 Each supported representation and two combinations of plain items are checked.
 A block wins over review. Different plain alternatives require review.
 HTTP(S) URLs and URL titles are checked separately. Credential-bearing user
-information blocks. Raw and once-percent-decoded links are scanned. More
-than 64 links per string, links over 8192 UTF-16 units, malformed URLs and
-unsupported schemes in URL representations prevent original replay.
+information blocks. An `@` before the first `/`, `?` or `#` after the scheme
+counts as user information even when the URL does not parse. Raw and
+once-percent-decoded links are scanned. More than 64 links per string, links
+over 8192 UTF-16 units, malformed URLs and unsupported schemes in URL
+representations prevent original replay. A link inside text that a strict
+parser rejects, such as one with unencoded letters like `ł` or a `|`, gets the
+same user information and parameter checks. Malformed escapes in such a link
+stay literal and the rest are decoded.
 
 A bounded HTML reader accepts only paired fragments up to 128 KiB, 2048 tags
 and 24 nested elements. It recognizes simple text formatting, fixed syntax
@@ -63,6 +68,15 @@ payload length prefix, a positive child ID and a nonzero 16-byte identifier.
 Both representations enter the transaction digest. The binary identifier
 is treated as metadata, not scanned as prose. These fields are forgeable
 and never identify the target or exempt other representations from checks.
+Safari adds a link preview (`com.apple.linkpresentation.metadata`) beside a
+copied URL. It is read as a property list without decoding any object, and
+every string in it is scanned, including the title, summary and URLs. Preview
+image bytes are not read. The preview is accepted only on an item with
+`public.url` and only within the 1 MiB limit. A missing, oversized or
+malformed preview prevents replay. Universal Clipboard adds an empty
+`com.apple.is-remote-clipboard` flag and a `public.text` copy. The flag
+qualifies only beside nonempty plain text or image data, and `public.text`
+only when it matches the UTF-8 text byte for byte.
 Opaque types are not fetched. Unknown types, decoding failures, oversized or
 unreadable data prevent replay. This can interrupt ordinary rich or file
 pastes. Providers may stall or allocate memory before byte limits can be checked.

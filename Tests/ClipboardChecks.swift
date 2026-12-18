@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import LinkPresentation
 
 @main
 struct ClipboardChecks {
@@ -96,6 +97,46 @@ struct ClipboardChecks {
         precondition(png != ClipboardSnapshot(version:6,items:[["public.png":pixels]]).stamp)
         precondition(png != ClipboardSnapshot(version:5,items:[["public.tiff":pixels]]).stamp)
         print("PASS 16 image-only clipboard rules, credential beside an image and stamp drift")
+        // Safari puts a keyed archive of the page preview beside a copied link.
+        func preview(_ title: String, summary: String = "Summary", url: String = "https://example.invalid/docs") -> Data {
+            let root: [String:Any] = ["$archiver":"NSKeyedArchiver","$version":100000,"$top":["root":1],
+                "$objects":["$null",["title":title],url,summary,["NS.data":pixels]]]
+            return try! PropertyListSerialization.data(fromPropertyList:root,format:.binary,options:0)
+        }
+        let link = Data("https://example.invalid/docs".utf8)
+        let lp = "com.apple.linkpresentation.metadata", remote = "com.apple.is-remote-clipboard"
+        let other = (try? PropertyListSerialization.data(fromPropertyList:["$archiver":"Other","$objects":["a"]],
+                                                         format:.binary,options:0)) ?? Data()
+        for (name,items,expected) in [
+            ("safari link", [["public.utf8-plain-text":link,"public.url":link,lp:preview("Docs")]], Verdict.allow),
+            ("preview title secret", [["public.utf8-plain-text":link,"public.url":link,lp:preview(secret)]], .block),
+            ("preview summary secret", [["public.utf8-plain-text":link,"public.url":link,lp:preview("Docs",summary:secret)]], .block),
+            ("preview credential URL", [["public.utf8-plain-text":link,"public.url":link,
+                                         lp:preview("Docs",url:"https://user:synthetic@example.invalid")]], .block),
+            ("preview without URL", [["public.utf8-plain-text":plain,lp:preview("Docs")]], .review),
+            ("preview not archive", [["public.utf8-plain-text":link,"public.url":link,lp:plain]], .review),
+            ("preview unread", [["public.utf8-plain-text":link,"public.url":link,lp:Data()]], .review),
+            ("preview other archiver", [["public.utf8-plain-text":link,"public.url":link,lp:other]], .review),
+            ("universal text", [["public.utf8-plain-text":plain,"public.text":plain,remote:Data()]], .allow),
+            ("universal secret", [["public.utf8-plain-text":token,"public.text":token,remote:Data()]], .block),
+            ("universal differing text", [["public.utf8-plain-text":plain,"public.text":link,remote:Data()]], .review),
+            ("generic text alone", [["public.text":plain]], .review),
+            ("nonempty marker", [["public.utf8-plain-text":plain,remote:plain]], .review),
+            ("marker alone", [[remote:Data()]], .review),
+            ("universal image", [["public.png":pixels,remote:Data()]], .allow),
+            ("universal link", [["public.utf8-plain-text":link,"public.url":link,"public.text":link,lp:preview("Docs"),remote:Data()]], .allow)
+        ] as [(String,[[String:Data]],Verdict)] {
+            let snap = ClipboardSnapshot(version:7,items:items)
+            let result = await snap.inspect(vault:v,ai:false)
+            let delivered = result?.automaticDelivery(stripFormatting:false) == .original
+            if result?.finding.verdict != expected || delivered != (expected == .allow)
+                || (expected == .allow && !snap.stamp.canReplay) {
+                print("FAIL link preview or remote text", name); exit(1)
+            }
+        }
+        let previewStamp = ClipboardSnapshot(version:7,items:[["public.url":link,lp:preview("Docs")]]).stamp
+        precondition(previewStamp != ClipboardSnapshot(version:7,items:[["public.url":link,lp:preview("Other")]]).stamp)
+        print("PASS 16 link preview and Universal Clipboard rules with preview drift")
         var failures = 0
         func check(_ name: String, _ formats: [String:Data], _ expected: Verdict, replay: Bool = true) async {
             let snap = ClipboardSnapshot(version:1,items:[formats])
@@ -330,5 +371,23 @@ struct ClipboardChecks {
             try require(result?.original == true && result?.plainCopy == nil, "native URL action")
         }
         print("PASS native URL, label and plain alternatives")
+        for secretTitle in [false,true] {
+            let link = "https://example.invalid/docs"
+            let metadata = LPLinkMetadata()
+            metadata.url = URL(string:link)
+            metadata.originalURL = metadata.url
+            metadata.title = secretTitle ? secret : "Documentation"
+            let archive = try NSKeyedArchiver.archivedData(withRootObject:metadata,requiringSecureCoding:true)
+            let rich = NSPasteboardItem()
+            try require(rich.setString(link,forType:.string) && rich.setString(link,forType:.URL)
+                        && rich.setData(archive,forType:.init("com.apple.linkpresentation.metadata")), "prepare link preview")
+            pb.clearContents()
+            try require(pb.writeObjects([rich]), "write link preview")
+            let captured = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let result = await captured.inspect(vault:vault,ai:false)
+            try require(result?.finding.verdict == (secretTitle ? .block : .allow), "link preview verdict")
+            try require(secretTitle || result?.automaticDelivery(stripFormatting:false) == .original, "link preview delivery")
+        }
+        print("PASS private NSPasteboard LinkPresentation archive scanned, clean link delivered")
     }
 }

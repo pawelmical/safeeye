@@ -242,7 +242,8 @@ See [Privacy](PRIVACY.md) for storage, counters and Keychain handling.
 
 Typing, menu pastes, other shortcuts, file access by agents and rich paste
 encodings can evade detection. Image-only pastes are not scanned, so a
-screenshot of a credential is not detected. SafeEye checks HTTP(S) links and one layer of
+screenshot of a credential is not detected. Link preview images are not read either.
+SafeEye checks HTTP(S) links and one layer of
 percent encoding. Simple HTML and RTF may pass when the decoded text
 matches the plain text. Complex markup may still interrupt a paste. Focus and clipboard races remain
 possible. Credentials can be missed. Never rely on one layer. Review
