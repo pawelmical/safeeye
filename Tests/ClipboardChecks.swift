@@ -16,7 +16,7 @@ struct ClipboardChecks {
             ("html raw", [["public.html":plain]], .review),
             ("rtf raw", [["public.rtf":plain]], .review),
             ("rtf secret", [["public.rtf":token]], .block),
-            ("image", [["public.png":plain]], .review),
+            ("image", [["public.png":plain]], .allow),
             ("mixed", [["public.png":plain,"public.utf8-plain-text":plain]], .review),
             ("unsupported with block", [["public.png":plain,"public.utf8-plain-text":token]], .block),
             ("second item", [["public.utf8-plain-text":plain],["public.utf8-plain-text":token]], .block),
@@ -62,6 +62,40 @@ struct ClipboardChecks {
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[2].1).stamp)
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[4].1).stamp)
         print("PASS 19 clipboard policies + generation, payload and format drift")
+        let pixels = Data([137,80,78,71])
+        for (name,items,allowed) in [
+            ("png", [["public.png":pixels]], true),
+            ("tiff and png", [["public.tiff":pixels,"public.png":pixels]], true),
+            ("legacy png name", [["Apple PNG pasteboard type":pixels]], true),
+            ("legacy tiff name", [["NeXT TIFF v4.0 pasteboard type":pixels]], true),
+            ("two images", [["public.jpeg":pixels],["public.heic":pixels]], true),
+            ("unread image bytes", [["public.png":Data()]], true),
+            ("svg", [["public.svg-image":Data("<svg/>".utf8)]], false),
+            ("pdf", [["com.adobe.pdf":pixels]], false),
+            ("file", [["public.file-url":Data("file:///tmp/a".utf8)]], false),
+            ("image and text", [["public.png":pixels,"public.utf8-plain-text":plain]], false),
+            ("image and html", [["public.png":pixels,"public.html":Data("<img src=\"a.png\">".utf8)]], false),
+            ("image and concealed", [["public.png":pixels,"org.nspasteboard.ConcealedType":Data()]], false),
+            ("image and opaque", [["public.png":pixels,"org.example.extra":Data()]], false),
+            ("image and source", [["public.png":pixels,"org.chromium.source-url":Data("https://example.com".utf8)]], false),
+            ("image item and text item", [["public.png":pixels],["public.utf8-plain-text":plain]], false),
+            ("empty item", [[:]], false)
+        ] as [(String,[[String:Data]],Bool)] {
+            let snap = ClipboardSnapshot(version:5,items:items)
+            let result = await snap.inspect(vault:v,ai:false)
+            let delivered = result?.automaticDelivery(stripFormatting:false) == .original
+                && result?.automaticDelivery(stripFormatting:true) == .original
+            if delivered != allowed || (allowed && (result?.source != .image || !snap.stamp.canReplay)) {
+                print("FAIL image", name); exit(1)
+            }
+        }
+        let tokenBeside = await ClipboardSnapshot(version:5,items:[["public.png":pixels],["public.utf8-plain-text":token]])
+            .inspect(vault:v,ai:false)
+        precondition(tokenBeside?.finding.verdict == .block && tokenBeside?.original == false)
+        let png = ClipboardSnapshot(version:5,items:[["public.png":pixels]]).stamp
+        precondition(png != ClipboardSnapshot(version:6,items:[["public.png":pixels]]).stamp)
+        precondition(png != ClipboardSnapshot(version:5,items:[["public.tiff":pixels]]).stamp)
+        print("PASS 16 image-only clipboard rules, credential beside an image and stamp drift")
         var failures = 0
         func check(_ name: String, _ formats: [String:Data], _ expected: Verdict, replay: Bool = true) async {
             let snap = ClipboardSnapshot(version:1,items:[formats])
@@ -205,6 +239,22 @@ struct ClipboardChecks {
             throw NativeFailure(reason:"accepted a stale generation")
         } catch ClipboardSnapshot.Failure.changed { }
         print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
+
+        let picture = NSImage(size:NSSize(width:2,height:2))
+        picture.lockFocus(); NSColor.systemRed.setFill(); NSRect(x:0,y:0,width:2,height:2).fill(); picture.unlockFocus()
+        pb.clearContents()
+        try require(pb.writeObjects([picture]), "image fixture unavailable")
+        let shot = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        let shown = await shot.inspect(vault:vault,ai:false)
+        try require(shown?.automaticDelivery(stripFormatting:true) == .original && shown?.source == .image,
+                    "AppKit image was not delivered")
+        try require((try? ClipboardSnapshot.capture(pb,version:shot.stamp.version))?.stamp == shot.stamp,
+                    "image stamp unstable")
+        try require(pb.setString(secret,forType:.string), "could not add text beside image")
+        let beside = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        try require(await beside.inspect(vault:vault,ai:false)?.finding.verdict == .block, "text beside image not scanned")
+        pb.clearContents()
+        print("PASS private NSPasteboard AppKit image delivered, stable stamp, text beside it blocked")
 
         for change in [true,false] {
             let styled = NSPasteboardItem()
