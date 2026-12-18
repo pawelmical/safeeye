@@ -65,6 +65,19 @@ struct EverydayChecks {
         let split = "<ol><li dir=\"ltr\">push</li><li>" + token.dropFirst(4) + "</li></ol>"
         await check("list",6,[plain:"push\n" + token.dropFirst(4),html:split],.block)
         await check("list",7,[plain:"AlfaBeta",html:list.replacingOccurrences(of:"Beta",with:token)],.block)
+        // Structure observed in Claude desktop selections: a literal LF between items.
+        let claudeList = "<meta charset='utf-8'><ul dir=\"ltr\"><li>Alfa</li>\n<li>Beta</li>\n<li>Gamma</li></ul>"
+        let claudeOrdered = "<meta charset='utf-8'><ol dir=\"ltr\"><li><strong>Alfa</strong> one</li>\n<li>Beta</li></ol>"
+        await check("claude-list",1,[plain:"Alfa\nBeta\nGamma",html:claudeList],.allow)
+        await check("claude-list",2,[plain:"Alfa one\nBeta",html:claudeOrdered],.allow)
+        await check("claude-list",3,[plain:"Alfa\nBeta\nGamma",html:claudeList.replacingOccurrences(of:"Beta",with:token)],.block)
+        await check("claude-list",4,[plain:"Alfa\n" + token + "\nGamma",html:claudeList.replacingOccurrences(of:"Beta",with:token)],.block)
+        await check("claude-list",5,[plain:"Alfa\nBeta\nDelta",html:claudeList],.review)
+        await check("claude-list",6,[plain:"Alfa Beta Gamma",html:claudeList],.review)
+        await check("claude-list",7,[plain:"Alfa\nBeta\nGamma",html:claudeList.replacingOccurrences(of:"<li>Beta",with:"<li class=\"x\">Beta")],
+                    .review,copy:true)
+        await check("claude-list",8,[plain:"Alfa\nBeta",html:"<ul>\n<li>Alfa</li>\n<li>Beta</li>\n</ul>"],.allow)
+        await check("claude-list",9,[plain:"Alfa\n\nBeta",html:"<ul><li>Alfa</li>\n<li>Beta</li></ul>"],.allow)
         let answers = [
             "To jest zwykła odpowiedź.", "Zażółć gęślą jaźń 🧑‍💻", "let token: String",
             "// token: used for parsing", "Password: use a password manager.",

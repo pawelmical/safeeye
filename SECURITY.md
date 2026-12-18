@@ -39,7 +39,9 @@ can supply its break. For adjacent list items, SafeEye checks both the
 separated and joined forms for credentials. Only separators introduced
 by the parser may be omitted. Literal whitespace and explicit breaks stay.
 Registered fingerprints are checked against the raw markup. Decoded text
-must match a checked plain alternative byte for byte for automatic replay.
+must match a checked plain alternative for automatic replay. Only layout
+whitespace may differ: each whitespace run compares as one line break or
+one space. Both texts are scanned in full.
 Link targets are scanned separately and differing visible labels require
 review. Unknown markup gets a raw text scan and cannot replay as HTML.
 No DOM, scripts, external resources or file references are loaded.
