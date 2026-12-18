@@ -23,6 +23,22 @@ struct EverydayChecks {
                 if failures[family] == 1 { print("FAIL",family,id,String(describing:result?.finding.verdict)) }
             }
         }
+        let phrase = "Jak będzie wyglądać formularz? Pokaż przykładowy widok."
+        // Observed on an isolated NSPasteboard after declaring the legacy smart paste type.
+        let smart = "dyn.ah62d4rv4gu8y63n2nuuhg5pbsm4ca6dbsr4gnkduqf31k3pcr7u1e3basv61a3k"
+        let styled = "<meta charset='utf-8'><span style=\"white-space: pre-wrap;\">\(phrase)</span>"
+        await check("styled",1,[plain:phrase,html:styled],.allow)
+        await check("styled",2,[plain:phrase,html:"<span style=\"white-space: pre;\">\(phrase)</span>"],.allow)
+        await check("styled",3,[plain:phrase,html:styled.replacingOccurrences(of:phrase,with:"other")],.review)
+        await check("styled",4,[plain:phrase,html:styled.replacingOccurrences(of:phrase,with:token)],.block)
+        await check("styled",5,[plain:phrase,html:styled.replacingOccurrences(of:"pre-wrap;",with:"pre-wrap; display:none;")],.review,copy:true)
+        await check("smart",1,[plain:phrase,smart:""],.allow)
+        await check("smart",2,[plain:phrase,smart:"",html:styled],.allow)
+        await check("smart",3,[plain:token,smart:""],.block)
+        await check("smart",4,[plain:phrase,smart:"x"],.review,copy:true)
+        await check("smart",5,[smart:""],.review)
+        await check("smart",6,[plain:phrase,smart:"","unknown":""],.review,copy:true)
+        await check("smart",7,[plain:phrase,smart:"","org.nspasteboard.ConcealedType":""],.review)
         let answers = [
             "To jest zwykła odpowiedź.", "Zażółć gęślą jaźń 🧑‍💻", "let token: String",
             "// token: used for parsing", "Password: use a password manager.",

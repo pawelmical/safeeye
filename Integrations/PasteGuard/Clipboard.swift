@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import UniformTypeIdentifiers
 
 struct ClipboardSnapshot: Sendable {
     enum Failure: Error { case changed, incomplete, unsupported }
@@ -34,6 +35,8 @@ struct ClipboardSnapshot: Sendable {
     private static let maximum = 1_048_576
     private static let plain = ["public.utf8-plain-text","public.utf16-plain-text","public.utf16-external-plain-text"]
     private static let rich = ["public.html","public.rtf","public.url","public.url-name"]
+    private static let smartPaste = UTType(tag:"NeXT smart paste pasteboard type",
+        tagClass:UTTagClass(rawValue:"com.apple.nspboard-type"),conformingTo:.data)?.identifier
     let stamp: Stamp
     private let candidates: [Candidate]
     private let problem: String?
@@ -51,7 +54,7 @@ struct ClipboardSnapshot: Sendable {
             for type in types {
                 let key = type.rawValue
                 // Never resolve files, attachments, promises or opaque providers.
-                guard plain.contains(key) || rich.contains(key) else {
+                guard plain.contains(key) || rich.contains(key) || key == smartPaste else {
                     representations[key] = Data()
                     continue
                 }
@@ -89,6 +92,10 @@ struct ClipboardSnapshot: Sendable {
                 guard bytes.count <= Self.maximum - size else { complete = false; mayCopy = false; continue }
                 size += bytes.count
                 append(Data(key.utf8)); append(bytes)
+                // Only an empty hint on the same item as actual text is metadata.
+                // A missing payload must never be synthesized as an empty hint.
+                if key == Self.smartPaste, bytes.isEmpty,
+                   Self.plain.contains(where: { item[$0]?.isEmpty == false }) { continue }
                 guard Self.plain.contains(key) || Self.rich.contains(key) else {
                     issue = "Unsupported clipboard content"
                     complete = false

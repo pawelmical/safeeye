@@ -152,6 +152,20 @@ struct ClipboardChecks {
         } catch ClipboardSnapshot.Failure.changed { }
         print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
 
+        let smart = NSPasteboard.PasteboardType("NeXT smart paste pasteboard type")
+        for payload in [Data(), Data([1])] {
+            let html = Data(#"<span style="white-space: pre-wrap;">safe</span>"#.utf8)
+            // AppKit translates legacy type names to UTIs on the item.
+            pb.declareTypes([.string,.html,smart],owner:nil)
+            try require(pb.setData(plain,forType:.string) && pb.setData(html,forType:.html)
+                        && pb.setData(payload,forType:smart), "smart fixture setup failed")
+            let snapshot = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let result = await snapshot.inspect(vault:vault,ai:false)
+            try require(result?.finding.verdict == (payload.isEmpty ? .allow : .review)
+                        && snapshot.stamp.canReplay == payload.isEmpty, "unexpected smart paste decision")
+            pb.clearContents()
+        }
+        print("PASS private NSPasteboard styled text with empty vs populated smart hint")
         let mixed = NSPasteboardItem()
         try require(mixed.setData(plain,forType:.string), "could not prepare mixed text")
         try require(mixed.setData(Data([1]),forType:.init("org.example.opaque")), "could not prepare opaque type")

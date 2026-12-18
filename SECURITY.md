@@ -30,6 +30,8 @@ unsupported schemes in URL representations prevent original replay.
 A bounded HTML reader accepts only paired fragments up to 128 KiB, 2048 tags
 and 24 nested elements. It recognizes simple text formatting, fixed syntax
 highlighting labels, a small entity vocabulary and quoted HTTP(S) links.
+Two exact span styles are supported, `white-space: pre;` and
+`white-space: pre-wrap;`. Additional declarations still require review.
 Registered fingerprints are checked against the raw markup. Decoded text
 must match a checked plain alternative byte for byte for automatic replay.
 Link targets are scanned separately and differing visible labels require
@@ -43,6 +45,9 @@ and decoded text must pass scanning. The decoded text must match a plain
 alternative byte for byte in UTF-8 for automatic replay. Unsupported RTF,
 including fields and attachments, requires review. Escapes, fragments,
 alternate encodings and app-specific transformations can hide a credential.
+The AppKit smart paste hint is read and included in the snapshot digest.
+Only a zero-byte hint alongside nonempty plain text on the same item
+qualifies as metadata. Other formats still undergo their own checks.
 Opaque types are not fetched. Unknown types, decoding failures, oversized or
 unreadable data prevent replay. This can interrupt ordinary rich, file or image
 pastes. Providers may stall or allocate memory before byte limits can be checked.

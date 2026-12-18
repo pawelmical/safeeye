@@ -129,6 +129,9 @@ struct SimpleHTML {
             if inline.contains(tag) || blocks.contains(tag) {
                 if blocks.contains(tag) { lineBreak = true }
                 stack.append(tag)
+            } else if tag == #"span style="white-space: pre-wrap;""# ||
+                      tag == #"span style="white-space: pre;""# {
+                stack.append("span")
             } else if ["word","keyword","operator","punctuation","comment","string","number","identifier"]
                 .contains(where: { tag == "span data-token=\"\($0)\"" }) {
                 stack.append("span")

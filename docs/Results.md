@@ -1,3 +1,18 @@
+# Equivalent clipboard text · 18 December 2026
+
+The expanded everyday suite passed 244/249 cases on 60f0d90 and 249/249
+after the change. Four benign inputs moved from review to allow. One
+divergent HTML case still required review and lost its plain-copy shortcut.
+An isolated native pasteboard confirmed that an empty smart paste hint
+with matching styled text passed inspection and a populated hint did not.
+The first fixture incorrectly used a legacy type as a UTI. The corrected
+fixture declares it through AppKit and reads the resulting item types.
+
+Stage A checks passed. Both targets built in Debug and Release and passed
+strict signature verification. These results cover clipboard inspection,
+not end-to-end delivery in a chat client. The original warning category
+was unavailable, so its specific trigger remains unknown.
+
 # Warning continuation · 17 December 2026
 
 Local changes on 49b3336. The Debug driver pressed real warning buttons
