@@ -178,6 +178,9 @@ struct SettingsView: View {
             } else {
                 Text("Check Command-V in selected apps").font(.headline)
                 Text("Experimental. Other paste methods and typing bypass the guard. If focus cannot be verified, the paste is cancelled.")
+                Toggle("Use plain text when formatting can’t be verified",isOn:$service.stripFormatting)
+                Text("If the text passes inspection, SafeEye replaces the clipboard with plain text and pastes once. Formatting is lost.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 List {
                     ForEach(catalog) { item in
                         let id = item.id

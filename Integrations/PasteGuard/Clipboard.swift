@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import UniformTypeIdentifiers
 
 struct ClipboardSnapshot: Sendable {
     enum Failure: Error { case changed, incomplete, unsupported }
@@ -13,6 +14,9 @@ struct ClipboardSnapshot: Sendable {
         case plain = "Plain text", combined = "Combined text", html = "HTML", rtf = "RTF"
         case link = "Link", title = "Link title", attribute = "HTML link", formats = "Clipboard formats"
     }
+    enum Delivery: Equatable, Sendable {
+        case original, plain(Stamp), ask
+    }
     struct Assessment: Sendable {
         let finding: Finding
         let source: Source
@@ -25,6 +29,14 @@ struct ClipboardSnapshot: Sendable {
         // A finding confined to a discarded representation must never
         // authorize replay of the original or copying a flagged value.
         var textOnlyPaste: Stamp? = nil
+        var formattingOnly = false
+
+        func automaticDelivery(stripFormatting: Bool) -> Delivery {
+            if original && finding.verdict == .allow { return .original }
+            guard stripFormatting, formattingOnly, !original, finding.verdict == .review,
+                  let plainCopy, plainCopy.canReplay else { return .ask }
+            return .plain(plainCopy)
+        }
     }
     private struct Candidate: Sendable {
         let text: String
@@ -34,6 +46,24 @@ struct ClipboardSnapshot: Sendable {
     private static let maximum = 1_048_576
     private static let plain = ["public.utf8-plain-text","public.utf16-plain-text","public.utf16-external-plain-text"]
     private static let rich = ["public.html","public.rtf","public.url","public.url-name"]
+    private static let sourceURL = "org.chromium.source-url"
+    private static let sourceFrame = "org.chromium.internal.source-rfh-token"
+
+    // Validate the wire shape, never use these untrusted tags to identify the destination.
+    private static func validFrame(_ data: Data?) -> Bool {
+        guard let data, data.count == 24, data.starts(with:[20,0,0,0]) else { return false }
+        let child = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset:4,as:Int32.self) }
+        return Int32(littleEndian:child) > 0 && data.suffix(16).contains(where: { $0 != 0 })
+    }
+
+    private static func chatSource(_ url: String) -> Bool {
+        let prefix = "https://claude.ai/chat/"
+        guard url.utf8.count == prefix.utf8.count + 36, url.hasPrefix(prefix) else { return false }
+        let id = String(url.dropFirst(prefix.count))
+        return UUID(uuidString:id)?.uuidString.lowercased() == id.lowercased()
+    }
+    private static let smartPaste = UTType(tag:"NeXT smart paste pasteboard type",
+        tagClass:UTTagClass(rawValue:"com.apple.nspboard-type"),conformingTo:.data)?.identifier
     let stamp: Stamp
     private let candidates: [Candidate]
     private let problem: String?
@@ -51,7 +81,8 @@ struct ClipboardSnapshot: Sendable {
             for type in types {
                 let key = type.rawValue
                 // Never resolve files, attachments, promises or opaque providers.
-                guard plain.contains(key) || rich.contains(key) else {
+                guard plain.contains(key) || rich.contains(key) || key == smartPaste ||
+                      key == sourceURL || key == sourceFrame else {
                     representations[key] = Data()
                     continue
                 }
@@ -84,11 +115,24 @@ struct ClipboardSnapshot: Sendable {
             append(Data([UInt8(item.count)]))
             var plainValue: String?
             var rich = [String:String]()
+            var origin: String?
             for key in item.keys.sorted() {
                 let bytes = item[key]!
                 guard bytes.count <= Self.maximum - size else { complete = false; mayCopy = false; continue }
                 size += bytes.count
                 append(Data(key.utf8)); append(bytes)
+                if key == Self.sourceFrame { continue }
+                if key == Self.sourceURL {
+                    if bytes.count <= 8192, let value = String(data:bytes,encoding:.utf8) {
+                        origin = value
+                        scans.append(Candidate(text:value,source:.link))
+                    }
+                    continue
+                }
+                // Only an empty hint on the same item as actual text is metadata.
+                // A missing payload must never be synthesized as an empty hint.
+                if key == Self.smartPaste, bytes.isEmpty,
+                   Self.plain.contains(where: { item[$0]?.isEmpty == false }) { continue }
                 guard Self.plain.contains(key) || Self.rich.contains(key) else {
                     issue = "Unsupported clipboard content"
                     complete = false
@@ -127,6 +171,13 @@ struct ClipboardSnapshot: Sendable {
                 } else if plainValue == nil {
                     scans.append(Candidate(text:text,source:.plain))
                     plainValue = text
+                }
+            }
+            if item[Self.sourceURL] != nil || item[Self.sourceFrame] != nil {
+                if items.count != 1 || plainValue?.isEmpty != false || rich["public.html"]?.isEmpty != false ||
+                   !Self.validFrame(item[Self.sourceFrame]) || origin.map(Self.chatSource) != true {
+                    issue = "Unverified clipboard source"
+                    complete = false
                 }
             }
             if let url = rich["public.url"] {
@@ -182,6 +233,7 @@ struct ClipboardSnapshot: Sendable {
         var plainFlagged = false
         var plainChecked = false
         var plainNeedsDecision = false
+        var unsupportedFormatting = false
         func record(_ finding: Finding, _ source: Source) {
             if source == .plain {
                 plainChecked = true
@@ -202,6 +254,7 @@ struct ClipboardSnapshot: Sendable {
                 guard let parsed = SimpleHTML.parse(item.text) else {
                     scans.append(item)
                     issue = "Unverified HTML formatting"
+                    unsupportedFormatting = true
                     original = false
                     continue
                 }
@@ -213,8 +266,15 @@ struct ClipboardSnapshot: Sendable {
                 case .allow: break
                 }
                 for href in parsed.links { scans.append(Candidate(text:href,source:.attribute)) }
-                if item.plain?.utf8.elementsEqual(parsed.text.utf8) != true || !parsed.equivalent {
+                let standard = item.plain?.utf8.elementsEqual(parsed.text.utf8) == true
+                let compact = item.plain?.utf8.elementsEqual(parsed.compact.utf8) == true
+                if !standard {
                     scans.append(Candidate(text:parsed.text,source:.html))
+                }
+                if !compact && !parsed.compact.utf8.elementsEqual(parsed.text.utf8) {
+                    scans.append(Candidate(text:parsed.compact,source:.html))
+                }
+                if (!standard && !compact) || !parsed.equivalent {
                     issue = "Different clipboard representations"
                     canExtract = false
                 }
@@ -222,6 +282,7 @@ struct ClipboardSnapshot: Sendable {
                 scans.append(item)
                 guard let decoded = SimpleRTF.decode(item.text) else {
                     issue = "Unverified RTF formatting"
+                    unsupportedFormatting = true
                     original = false
                     continue
                 }
@@ -266,8 +327,12 @@ struct ClipboardSnapshot: Sendable {
             return Assessment(finding:result,source:source,original:original,sensitivePaste:sensitive,textOnlyPaste:textOnly)
         }
         if let issue {
+            // Only a clean, single UTF-8 alternative can bypass a formatting prompt.
+            // Initial capture issues, conflicts and scanner findings never qualify.
+            let clean = unsupportedFormatting && problem == nil && canExtract && plainChecked && !plainNeedsDecision
             return Assessment(finding:Finding(verdict:.review,category:issue,method:"Clipboard inspection"),
-                              source:.formats,original:original,plainCopy:!original && canExtract ? stamp : nil)
+                              source:.formats,original:original,plainCopy:!original && canExtract ? stamp : nil,
+                              formattingOnly:clean)
         }
         return Assessment(finding:Finding(verdict:.allow,category:"Plain text",method:"Local scan"),
                           source:.plain,original:original)

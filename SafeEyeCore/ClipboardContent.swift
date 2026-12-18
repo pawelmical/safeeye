@@ -53,10 +53,63 @@ enum WebLinks {
 /// Every accepted attribute is either fixed syntax or a separately scanned URL.
 struct SimpleHTML {
     var text = ""
+    // Some selection serializers omit separators between adjacent list items.
+    // Never strip literal whitespace or explicit line breaks.
+    var compact = ""
     var links = [String]()
     var equivalent = true
     private static let inline: Set<String> = ["span","code","strong","em","b","i","u","s","kbd","small"]
     private static let blocks: Set<String> = ["p","div","pre","blockquote","li","ul","ol"]
+    // Only preserve inert typography with bounded, closed value grammars.
+    // No CSS evaluation, resource references, escapes or arbitrary identifiers.
+    private static let color = try! NSRegularExpression(
+        pattern: #"\A(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|rgba)\( *[0-9]{1,3} *, *[0-9]{1,3} *, *[0-9]{1,3}(?: *, *(?:0|1|0?\.[0-9]{1,4}))? *\)|black|white|transparent|inherit|currentcolor)\z"#)
+    private static let size = try! NSRegularExpression(pattern:#"\A[0-9]{1,3}(?:\.[0-9]{1,3})?(?:px|pt|em|rem|%)\z"#)
+
+    private static func typography(_ value: Substring) -> Bool {
+        let declarations = value.split(separator:";")
+        guard (1...24).contains(declarations.count) else { return false }
+        for declaration in declarations {
+            let parts = declaration.split(separator:":",maxSplits:1)
+            guard parts.count == 2 else { return false }
+            let name = parts[0].trimmingCharacters(in:.whitespaces).lowercased()
+            let argument = parts[1].trimmingCharacters(in:.whitespaces).lowercased()
+            let range = NSRange(argument.startIndex...,in:argument)
+            let accepted = switch name {
+            case "color","background-color": color.firstMatch(in:argument,range:range) != nil
+            case "font-size": size.firstMatch(in:argument,range:range) != nil
+            case "font-style": ["normal","italic","oblique"].contains(argument)
+            case "font-weight": ["normal","bold","100","200","300","400","500","600","700","800","900"].contains(argument)
+            case "white-space": ["normal","pre","pre-wrap","pre-line","break-spaces","nowrap"].contains(argument)
+            default: false
+            }
+            if !accepted { return false }
+        }
+        return true
+    }
+
+    private static func presentationTag(_ raw: String) -> String? {
+        guard raw.utf8.count <= 2048, let space = raw.firstIndex(of:" ") else { return nil }
+        let name = String(raw[..<space])
+        guard blocks.contains(name) || inline.contains(name) else { return nil }
+        var attributes = raw[space...]
+        var seen = Set<String>()
+        while !attributes.isEmpty {
+            guard attributes.first == " ", let eq = attributes.firstIndex(of:"=") else { return nil }
+            let key = String(attributes[..<eq].dropFirst())
+            let rest = attributes[eq...].dropFirst()
+            guard seen.insert(key).inserted, let quote = rest.first, quote == "\"" || quote == "'",
+                  let end = rest.dropFirst().firstIndex(of:quote) else { return nil }
+            let value = rest[..<end].dropFirst()
+            switch key {
+            case "dir" where ["ltr","rtl","auto"].contains(String(value)): break
+            case "style" where typography(value): break
+            default: return nil
+            }
+            attributes = rest[end...].dropFirst()
+        }
+        return name
+    }
     private static let entities = ["amp":"&","lt":"<","gt":">","quot":"\"","apos":"'","nbsp":"\u{a0}"]
 
     private static func unescape(_ bytes: ArraySlice<UInt8>) -> String? {
@@ -99,20 +152,34 @@ struct SimpleHTML {
         var result = Self()
         var i = 0, tags = 0
         var lineBreak = false
+        var previousClose: String?
+        var adjacentItems = false
+        func flushBreak() {
+            if lineBreak && !result.text.isEmpty {
+                result.text += "\n"
+                if !adjacentItems { result.compact += "\n" }
+            }
+            lineBreak = false
+            adjacentItems = false
+            previousClose = nil
+        }
         var anchorStart: Int?
         while i < bytes.count {
             guard bytes[i] == 60 else {
                 let end = bytes[i...].firstIndex(of:60) ?? bytes.count
                 guard let text = unescape(bytes[i..<end]) else { return nil }
-                if lineBreak && !result.text.isEmpty { result.text += "\n" }
-                lineBreak = false
+                // Chromium can put a literal LF between paragraph tags.
+                if previousClose == "p" && text == "\n" { lineBreak = false }
+                flushBreak()
                 result.text += text
+                result.compact += text
                 i = end
                 continue
             }
             tags += 1
             guard tags <= 2048, let end = bytes[(i+1)...].prefix(8192).firstIndex(of:62) else { return nil }
-            let tag = String(decoding:bytes[(i+1)..<end],as:UTF8.self)
+            let rawTag = String(decoding:bytes[(i+1)..<end],as:UTF8.self)
+            let tag = presentationTag(rawTag) ?? rawTag
             i = end+1
             if tag.hasPrefix("/") {
                 let name = String(tag.dropFirst())
@@ -121,13 +188,27 @@ struct SimpleHTML {
                     if !result.text.utf8.dropFirst(start).elementsEqual(href.utf8) { result.equivalent = false }
                     anchorStart = nil
                 }
-                if blocks.contains(name) { lineBreak = true }
+                if blocks.contains(name) {
+                    lineBreak = true
+                    previousClose = name
+                    adjacentItems = false
+                }
                 continue
             }
-            if ["br","br/","br /"].contains(tag) { result.text += "\n"; lineBreak = false; continue }
+            if ["br","br/","br /"].contains(tag) {
+                lineBreak = false
+                flushBreak()
+                result.text += "\n"
+                result.compact += "\n"
+                continue
+            }
             guard stack.count < 24 else { return nil }
             if inline.contains(tag) || blocks.contains(tag) {
-                if blocks.contains(tag) { lineBreak = true }
+                if blocks.contains(tag) {
+                    adjacentItems = previousClose == "li" && tag == "li" && (stack.last == "ol" || stack.last == "ul")
+                    previousClose = nil
+                    lineBreak = true
+                }
                 stack.append(tag)
             } else if ["word","keyword","operator","punctuation","comment","string","number","identifier"]
                 .contains(where: { tag == "span data-token=\"\($0)\"" }) {
@@ -136,8 +217,7 @@ struct SimpleHTML {
                       anchorStart == nil, result.links.count < 64 {
                 let attr = Array(tag.utf8.dropFirst(8).dropLast())
                 guard !attr.contains(34), !attr.contains(60), let href = unescape(attr[...]) else { return nil }
-                if lineBreak && !result.text.isEmpty { result.text += "\n" }
-                lineBreak = false
+                flushBreak()
                 anchorStart = result.text.utf8.count
                 result.links.append(href)
                 stack.append("a")

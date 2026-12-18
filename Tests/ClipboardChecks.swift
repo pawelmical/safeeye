@@ -34,6 +34,30 @@ struct ClipboardChecks {
             if got?.finding.verdict != result { print("FAIL",name, String(describing:got?.finding.verdict)); exit(1) }
         }
         let base = ClipboardSnapshot(version:1,items:cases[0].1)
+        let safeFormat = ["public.utf8-plain-text":plain,"public.html":Data("<span class=\"theme-dark\">safe</span>".utf8)]
+        let alternative = ClipboardSnapshot(version:10,items:[safeFormat])
+        let fallback = await alternative.inspect(vault:v,ai:false)
+        precondition(fallback?.automaticDelivery(stripFormatting:false) == .ask)
+        precondition(fallback?.automaticDelivery(stripFormatting:true) == .plain(alternative.stamp))
+        let ordinary = await base.inspect(vault:v,ai:false)
+        precondition(ordinary?.automaticDelivery(stripFormatting:true) == .original)
+        for entry in [
+            ["public.utf8-plain-text":token],
+            ["public.html":Data("<p>other</p>".utf8)],
+            ["public.html":Data("<div hidden>\(secret)</div>".utf8)],
+            ["public.html":Data("<span style=\"color:#222\">other</span>".utf8)],
+            ["public.utf8-plain-text":Data("password=changeme".utf8)],
+            ["public.rtf":Data(#"{\rtf1\ansi different}"#.utf8)],
+            ["public.utf16-plain-text":Data([1])],
+            ["public.png":Data([1])],
+            ["org.nspasteboard.ConcealedType":Data()],
+            ["org.chromium.internal.source-rfh-token":Data([1])]
+        ] {
+            let snap = ClipboardSnapshot(version:10,items:[safeFormat.merging(entry){ _,new in new }])
+            let result = await snap.inspect(vault:v,ai:false)
+            precondition(result?.automaticDelivery(stripFormatting:true) == .ask)
+        }
+        print("PASS automatic delivery, opt-out and protected alternatives")
         precondition(base.stamp != ClipboardSnapshot(version:2,items:cases[0].1).stamp)
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[2].1).stamp)
         precondition(base.stamp != ClipboardSnapshot(version:1,items:cases[4].1).stamp)
@@ -42,12 +66,42 @@ struct ClipboardChecks {
         func check(_ name: String, _ formats: [String:Data], _ expected: Verdict, replay: Bool = true) async {
             let snap = ClipboardSnapshot(version:1,items:[formats])
             let result = await snap.inspect(vault:v,ai:false)
-            if expected != .review { precondition(result?.plainCopy == nil) }
+            if expected != .review && result?.plainCopy != nil {
+                failures += 1
+                print("FAIL unexpected copy action",name)
+            }
             if result?.finding.verdict != expected || replay != snap.stamp.canReplay {
                 failures += 1
                 print("FAIL",name,String(describing:result?.finding.verdict),"replay",snap.stamp.canReplay)
             }
         }
+        let urlKey = "org.chromium.source-url", frameKey = "org.chromium.internal.source-rfh-token"
+        let origin = "https://claude.ai/chat/00000000-0000-4000-8000-000000000001"
+        let frame = Data([20,0,0,0,42,0,0,0]) + Data(128...143)
+        let pair = ["public.utf8-plain-text":plain,"public.html":Data("<p dir=\"ltr\">safe</p>".utf8),
+                    urlKey:Data(origin.utf8),frameKey:frame]
+        await check("chromium pair",pair,.allow)
+        for bad in [Data(),frame.dropLast(),Data(count:24),frame+Data([1]),Data(repeating:65,count:24)] {
+            var item = pair
+            item[frameKey] = bad
+            await check("malformed frame",item,.review,replay:false)
+        }
+        for key in [urlKey,frameKey,"public.utf8-plain-text","public.html"] {
+            var item = pair
+            item[key] = nil
+            await check("incomplete chromium pair",item,.review,replay:false)
+        }
+        for path in [origin+"?"+secret, "https://host.invalid/?"+secret] {
+            var item = pair
+            item[urlKey] = Data(path.utf8)
+            await check("source credential",item,.block,replay:false)
+        }
+        var foreign = pair
+        foreign[urlKey] = Data(origin.replacingOccurrences(of:"claude.ai",with:"claude.ai.invalid").utf8)
+        await check("different origin",foreign,.review,replay:false)
+        var changed = pair
+        changed[frameKey] = frame.dropLast() + Data([99])
+        precondition(ClipboardSnapshot(version:1,items:[pair]).stamp != ClipboardSnapshot(version:1,items:[changed]).stamp)
         for value in ["SafeEye test", "Zażółć 😀\nDrugi wiersz", "let x = { 1 }", secret] {
             let a = NSAttributedString(string:value,attributes:[.font:NSFont.systemFont(ofSize:13)])
             let rtf = try a.data(from:NSRange(location:0,length:a.length),documentAttributes:[.documentType:NSAttributedString.DocumentType.rtf])
@@ -152,6 +206,42 @@ struct ClipboardChecks {
         } catch ClipboardSnapshot.Failure.changed { }
         print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
 
+        for change in [true,false] {
+            let styled = NSPasteboardItem()
+            try require(styled.setData(plain,forType:.string) &&
+                        styled.setString("<span class=\"theme-dark\">safe</span>",forType:.html)
+                        && pb.writeObjects([styled]), "format fixture unavailable")
+            let snapshot = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let result = await snapshot.inspect(vault:vault,ai:false)
+            guard case .plain(let approved) = result?.automaticDelivery(stripFormatting:true) else {
+                throw NativeFailure(reason:"missing plain authorization")
+            }
+            if change {
+                pb.clearContents()
+                try require(pb.setString("new",forType:.string),"could not change clipboard")
+            }
+            let replaced = snapshot.replaceWithPlain(on:pb,authorized:approved)
+            try require((replaced != nil) == !change && pb.string(forType:.string) == (change ? "new" : "safe")
+                        && pb.pasteboardItems?.first?.types == [.string], "unexpected automatic replacement")
+            try require(snapshot.replaceWithPlain(on:pb,authorized:approved) == nil,"stale replacement allowed")
+            pb.clearContents()
+        }
+        print("PASS checked text only, changed clipboard preserved and stale approval rejected")
+
+        let smart = NSPasteboard.PasteboardType("NeXT smart paste pasteboard type")
+        for payload in [Data(), Data([1])] {
+            let html = Data(#"<span style="white-space: pre-wrap;">safe</span>"#.utf8)
+            // AppKit translates legacy type names to UTIs on the item.
+            pb.declareTypes([.string,.html,smart],owner:nil)
+            try require(pb.setData(plain,forType:.string) && pb.setData(html,forType:.html)
+                        && pb.setData(payload,forType:smart), "smart fixture setup failed")
+            let snapshot = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+            let result = await snapshot.inspect(vault:vault,ai:false)
+            try require(result?.finding.verdict == (payload.isEmpty ? .allow : .review)
+                        && snapshot.stamp.canReplay == payload.isEmpty, "unexpected smart paste decision")
+            pb.clearContents()
+        }
+        print("PASS private NSPasteboard styled text with empty vs populated smart hint")
         let mixed = NSPasteboardItem()
         try require(mixed.setData(plain,forType:.string), "could not prepare mixed text")
         try require(mixed.setData(Data([1]),forType:.init("org.example.opaque")), "could not prepare opaque type")

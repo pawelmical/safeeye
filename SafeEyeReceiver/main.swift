@@ -82,11 +82,14 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         NSApp.activate(ignoringOtherApps: true)
         report("Ready")
         #if DEBUG
-        let hold = CommandLine.arguments.contains("--arm-hold")
+        let listSecret = CommandLine.arguments.contains("--arm-list-secret")
+        let format = CommandLine.arguments.contains("--arm-format")
+        let formatSecret = CommandLine.arguments.contains("--arm-format-secret")
+        let hold = CommandLine.arguments.contains("--arm-hold") || listSecret || formatSecret
         let sensitive = CommandLine.arguments.contains("--arm-sensitive")
         let extra = CommandLine.arguments.contains("--arm-extra")
         let everyday = CommandLine.arguments.contains("--arm-mixed")
-        if hold || sensitive || extra || everyday || CommandLine.arguments.contains("--arm-series") {
+        if hold || sensitive || extra || everyday || format || CommandLine.arguments.contains("--arm-series") {
             Task { @MainActor in
                 let deadline = ContinuousClock.now + .seconds(3)
                 while !NSApp.isActive || !windows[0].isKeyWindow || fields[0].currentEditor() == nil
@@ -94,7 +97,14 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                     guard ContinuousClock.now < deadline else { fail("Activation timeout"); return }
                     try? await Task.sleep(for:.milliseconds(25))
                 }
-                if sensitive {
+                if format || formatSecret {
+                    let value = formatSecret ? marker : "SafeEye-1"
+                    var types = Fixture.list(value)
+                    types["public.html"] = Data("<span class=\"theme-dark\">\(value)</span>".utf8)
+                    guard let version = Fixture.write(.general,types:types) else { fail("Fixture unavailable"); return }
+                    let state = formatSecret ? "Ready for hold" : "Ready for plain continuation"
+                    report(state + " · generation \(version)")
+                } else if sensitive {
                     let types = ["public.utf8-plain-text":Data(marker.utf8),"org.example.extra":Data([1])]
                     guard let version = Fixture.write(.general,types:types) else { fail("Fixture unavailable"); return }
                     report("Ready for sensitive continuation · generation \(version)")
@@ -102,6 +112,10 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                     guard fields[0].currentEditor() === windows[0].firstResponder,
                           let version = writeExtra() else { fail("Fixture unavailable"); return }
                     report("Ready for plain continuation · generation \(version)")
+                } else if listSecret {
+                    guard let version = Fixture.write(.general,types:Fixture.list(marker))
+                    else { fail("Fixture unavailable"); return }
+                    report("Ready for hold · generation \(version)")
                 } else if hold {
                     guard fields[0].currentEditor() === windows[0].firstResponder,
                           write(marker), let version = Fixture.version(.general,expected:marker)

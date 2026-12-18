@@ -30,6 +30,14 @@ unsupported schemes in URL representations prevent original replay.
 A bounded HTML reader accepts only paired fragments up to 128 KiB, 2048 tags
 and 24 nested elements. It recognizes simple text formatting, fixed syntax
 highlighting labels, a small entity vocabulary and quoted HTTP(S) links.
+Simple block and inline tags can carry one quoted `dir` attribute
+(ltr, rtl or auto) and one quoted style. The presentation grammar accepts
+bounded literal colors, background colors, font sizes, weights, font styles
+and whitespace modes. Unknown declarations prevent rich replay.
+A literal LF after a closing paragraph
+can supply its break. For adjacent list items, SafeEye checks both the
+separated and joined forms for credentials. Only separators introduced
+by the parser may be omitted. Literal whitespace and explicit breaks stay.
 Registered fingerprints are checked against the raw markup. Decoded text
 must match a checked plain alternative byte for byte for automatic replay.
 Link targets are scanned separately and differing visible labels require
@@ -41,11 +49,30 @@ A restricted RTF reader accepts up to 128 KiB and
 without rendering markup or resolving resources. Both the raw representation
 and decoded text must pass scanning. The decoded text must match a plain
 alternative byte for byte in UTF-8 for automatic replay. Unsupported RTF,
-including fields and attachments, requires review. Escapes, fragments,
+including fields and attachments, cannot replay as RTF. Escapes, fragments,
 alternate encodings and app-specific transformations can hide a credential.
+The AppKit smart paste hint is read and included in the snapshot digest.
+Only a zero-byte hint alongside nonempty plain text on the same item
+qualifies as metadata. Other formats still undergo their own checks.
+One item with plain text and HTML may include paired Chromium metadata.
+The source must match `https://claude.ai/chat/<UUID>` exactly and pass
+link and secret checks. The binary frame identifier must have a 20-byte
+payload length prefix, a positive child ID and a nonzero 16-byte identifier.
+Both representations enter the transaction digest. The binary identifier
+is treated as metadata, not scanned as prose. These fields are forgeable
+and never identify the target or exempt other representations from checks.
 Opaque types are not fetched. Unknown types, decoding failures, oversized or
 unreadable data prevent replay. This can interrupt ordinary rich, file or image
 pastes. Providers may stall or allocate memory before byte limits can be checked.
+
+The optional plain text fallback authorizes one replacement during inspection
+when HTML or RTF parsing fails. It requires a complete capture, one nonempty
+UTF-8 item, a clean plain scan, no findings in the other scans and no known
+conflict. Unsupported markup is scanned raw, so a hidden encoded value may
+go undetected. The unverified representation is discarded before replay.
+Unknown pasteboard types, invalid source metadata, privacy markers and
+scanner limits do not trigger this automatic path. Changing the setting
+cancels a pending transaction.
 
 When extra formats prevent replay, one nonempty, checked UTF-8 item may
 be extracted. Known conflicts, failed text decoding (including truncated
@@ -60,7 +87,7 @@ UTF-8 item with an ALLOW verdict. This cannot replay the flagged format.
 The source attribution
 type org.nspasteboard.source is discarded only on explicit extraction.
 The guard validates the original destination and clipboard before replacing
-the data. Copy Plain Text stops there. Both plain paste actions require
+the data. Copy Plain Text stops there. All plain paste actions require
 the exact expected bytes as the only representation, a new generation,
 a matching digest and another destination check before requesting a paste.
 The original is never restored, even on failure. The check, clear, write

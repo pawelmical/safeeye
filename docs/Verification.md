@@ -143,6 +143,7 @@ front. Only use these flags with the synthetic fixtures.
 | Receiver | Driver | Required independent observation |
 |---|---|---|
 | `--arm-hold` | `--expect-delivery` | Guard closed or paused, one synthetic secret received |
+| `--arm-list-secret` | `--expect-delivery`, `--check-cancel` or `--check-once` | Repeat the hold checks with a fabricated Chromium list, synthetic source URL and binary frame identifier |
 | `--arm-hold` | `--check-hold` | Guard held a paste, no edit for 22 seconds, check actual cancellation reason |
 | `--arm-hold` | `--check-once` | Click Continue Once on the receiver warning, one request and one secret received |
 | `--arm-extra` | `--check-plain` | Click Continue as Plain Text, one request, a new generation and one ordinary delivery |
@@ -155,6 +156,13 @@ only the matching Debug guard process scoped to the sibling test receiver.
 Require a hold, a decision, the expected number of requests and the
 receiver result. Check driver stdout directly, since open can exit zero
 even when the driver fails. AXPress does not test physical mouse routing.
+
+To test automatic plain fallback, add `-stripFormatting YES` to the Debug
+guard arguments. Use `--arm-format` with `--check-plain` **without** AXPress.
+Require a new clipboard generation, a single ordinary edit, and a guard
+report of "Plain text paste requested" without a held paste. Repeat with
+`--arm-format-secret` and `--check-cancel --exercise-warning <guard-pid>`.
+Require a held paste, a Cancel decision and no receiver edit for 22 seconds.
 
 Use Extra format to repeat manually. Copy Plain Text must leave the field
 unchanged until another shortcut. Cancel must leave both field and clipboard

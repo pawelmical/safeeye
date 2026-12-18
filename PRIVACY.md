@@ -8,11 +8,17 @@ pending work. It does not record keystrokes or mouse activity.
 
 Scans use transient strings in memory. A credential is never intentionally
 written to disk or logs. Swift strings do not guarantee secure erasure.
+For Chromium copies, SafeEye also reads the source URL and binary frame
+identifier when present. It checks them locally and includes their bytes
+in the short-lived clipboard digest. It does not open or retain the URL.
 SafeEye cannot control OS paging, crash capture, target app behavior, other
 clipboard utilities or Universal Clipboard. The original clipboard persists
 after blocking. Copy Redacted Text overwrites it with a single placeholder.
 Copy Plain Text and Continue as Plain Text explicitly replace the clipboard
 with the checked text only. Continue also requests a paste after revalidation.
+The optional plain text fallback can do this automatically for unsupported
+HTML or RTF formatting after the text passes inspection. This preference
+is stored locally and disabled by default. Clipboard formatting is not restored.
 Paste Sensitive Text Once explicitly does the same with flagged, unredacted
 text, including potential secrets. The text remains on the clipboard.
 This can make it available to other clipboard utilities. SafeEye suppresses

@@ -13,6 +13,12 @@ final class PasteGuard: ObservableObject {
     @Published private(set) var blocked = 0
     @Published private(set) var last = "None"
     @Published private(set) var vault: Protected?
+    @Published var stripFormatting = UserDefaults.standard.bool(forKey:"stripFormatting") {
+        didSet {
+            abort("Paste cancelled · settings changed")
+            UserDefaults.standard.set(stripFormatting,forKey:"stripFormatting")
+        }
+    }
     @Published var ai = UserDefaults.standard.bool(forKey: "ai") {
         didSet { abort("Paste cancelled · settings changed"); UserDefaults.standard.set(ai, forKey: "ai") }
     }
@@ -444,7 +450,14 @@ final class PasteGuard: ObservableObject {
             self?.finish(choice,target,stamp,id,start,assessment:assessment)
         }
         guard NSPasteboard.general.changeCount == version else { abort("Clipboard changed · paste cancelled"); return }
-        if finding.verdict == .allow { finish(.allow); return }
+        switch assessment.automaticDelivery(stripFormatting:stripFormatting) {
+        case .original: finish(.allow); return
+        case .plain(let approved):
+            guard approved == stamp else { abort("Clipboard changed · paste cancelled"); return }
+            finish(.pastePlain)
+            return
+        case .ask: break
+        }
         guard verify(target), policy.advance(id,.awaitingDecision,epoch:watch.epoch) else {
             abort("Paste cancelled · destination or timeout"); return
         }
@@ -467,7 +480,13 @@ final class PasteGuard: ObservableObject {
         case .allow, .redact: assessment.original && stamp.canReplay
         }
         if metrics && policy.phase == .awaitingDecision { diagnostic(choice == .cancel ? "Cancel selected" : "Decision selected") }
-        guard choice != .cancel, permitted, policy.advance(id,.validating,epoch:watch.epoch) else {
+        let automatic = choice == .pastePlain && policy.phase == .inspecting
+        guard choice != .cancel, permitted else { abort("Paste cancelled"); return }
+        let validated = automatic
+            ? assessment.automaticDelivery(stripFormatting:stripFormatting) == .plain(stamp)
+                && policy.validatePlainFallback(id,epoch:watch.epoch)
+            : policy.advance(id,.validating,epoch:watch.epoch)
+        guard validated else {
             abort("Paste cancelled"); return
         }
         let board = NSPasteboard.general
@@ -539,7 +558,7 @@ final class PasteGuard: ObservableObject {
         down.postToPid(target.pid)
         up.postToPid(target.pid)
         measure("request",start)
-        feedback("Paste requested")
+        feedback(automatic ? "Plain text paste requested" : "Paste requested")
     }
 
     private func diagnostic(_ status: String) {

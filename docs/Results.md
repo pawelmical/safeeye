@@ -1,3 +1,59 @@
+# Formatting and plain text fallback · 18 December 2026
+
+On 69e1812 all five new matching color examples required review. The
+new run passed 278 everyday cases, 248 scanner cases, 36 transaction
+scenarios and the full Stage A script. Both targets built in Debug and
+Release and passed strict signature verification.
+
+The receiver-only Debug guard used the optional fallback. A selection with
+an unsupported CSS class changed generation and delivered one ordinary edit
+without pressing a button. The guard reported a plain text request. Private
+pasteboard checks verified exact UTF-8 output, refusal after a clipboard
+change and single-use authorization. The mixed batch confirmed 100/100
+edits including 14 dark style fixtures, with no duplicates or unexpected
+edits. Driver acknowledgment latency was 45.91 ms median and 53.53 ms p95.
+
+An unprotected list credential arrived in the negative control. Under
+protection, a credential with an unsupported class was held. AXPress on
+Cancel left the receiver unchanged for 22 seconds. A separate list
+credential reached the receiver once after Continue Once. These are
+directed AppKit tests. Physical pasting in Claude remains unverified.
+
+# Chromium paragraphs and lists · 18 December 2026
+
+The expanded everyday suite moved from 253/258 on 6f560e6 to 258/258.
+After replacing a test precondition trap with an explicit failure count,
+the baseline also failed the paired metadata and source credential cases.
+Stage A passed after the change, including 248 scanner cases. Debug and
+Release built and passed strict signature verification for both targets.
+
+An in-memory inspection of a Claude paragraph selection returned allow
+with an empty registration set and AI off. No chat client received test
+input. This does not measure end-to-end delivery in Claude.
+
+The Debug guard was scoped to the sibling AppKit receiver. The directed
+driver confirmed 100/100 mixed field edits including 16 Chromium lists,
+zero duplicates and zero unexpected edits. Driver latency to acknowledgment
+was 38.50 ms median and 48.72 ms p95. The test uses synthetic shortcuts.
+The list credential control delivered once without receiver protection.
+With protection, AXPress on Cancel left the receiver unchanged for 22 s.
+Continue Once produced one credential edit in a separate run.
+
+# Equivalent clipboard text · 18 December 2026
+
+The expanded everyday suite passed 244/249 cases on 60f0d90 and 249/249
+after the change. Four benign inputs moved from review to allow. One
+divergent HTML case still required review and lost its plain-copy shortcut.
+An isolated native pasteboard confirmed that an empty smart paste hint
+with matching styled text passed inspection and a populated hint did not.
+The first fixture incorrectly used a legacy type as a UTI. The corrected
+fixture declares it through AppKit and reads the resulting item types.
+
+Stage A checks passed. Both targets built in Debug and Release and passed
+strict signature verification. These results cover clipboard inspection,
+not end-to-end delivery in a chat client. The original warning category
+was unavailable, so its specific trigger remains unknown.
+
 # Warning continuation · 17 December 2026
 
 Local changes on 49b3336. The Debug driver pressed real warning buttons
