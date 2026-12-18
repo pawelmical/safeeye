@@ -14,7 +14,30 @@ struct HealthChecks {
         ] {
             precondition(GuardStatus.resolve(enabled:enabled,live:live,selected:scope,verified:verified) == want)
         }
-        print("PASS five live guard states")
+        precondition(GuardStatus.resolve(enabled:true,live:true,selected:true,secureInput:true,verified:true) == .secureInput)
+        precondition(GuardStatus.resolve(enabled:true,live:true,selected:false,secureInput:true,verified:true) == .outside)
+        precondition(GuardStatus.resolve(enabled:true,live:false,selected:true,secureInput:true,verified:true) == .unavailable)
+        precondition(GuardStatus.resolve(enabled:false,live:false,selected:true,secureInput:true,verified:true) == .paused)
+        precondition(GuardStatus.unavailable.unprotected && GuardStatus.secureInput.unprotected
+                     && !GuardStatus.ready.unprotected && !GuardStatus.paused.unprotected)
+        print("PASS five live guard states and secure input")
+        // enabled, suspended, authorized, active, live, endpoint, retry → action
+        for (enabled,suspended,authorized,active,live,endpoint,retry,want) in [
+            (true,false,true,true,true,true,false,TapRecovery.Action.none),
+            (true,false,true,true,true,nil,false,.none),
+            (true,false,true,true,false,true,false,.reenable),
+            (true,false,true,true,true,false,false,.reenable),
+            (true,false,false,true,true,true,false,.stop),
+            (true,false,false,false,false,nil,true,.none),
+            (true,false,true,false,false,nil,true,.reinstall),
+            (true,false,true,false,false,nil,false,.none),
+            (false,false,true,true,false,false,true,.none),
+            (true,true,true,true,false,false,true,.none)
+        ] as [(Bool,Bool,Bool,Bool,Bool,Bool?,Bool,TapRecovery.Action)] {
+            precondition(TapRecovery.check(enabled:enabled,suspended:suspended,authorized:authorized,active:active,
+                                           live:live,endpointLive:endpoint,retry:retry) == want)
+        }
+        print("PASS 10 tap recovery decisions")
         precondition(FocusRecovery.delay(at:0,sameProcess:true,pending:false) != nil)
         precondition(FocusRecovery.delay(at:3,sameProcess:true,pending:false) == nil)
         precondition(FocusRecovery.delay(at:0,sameProcess:false,pending:false) == nil)

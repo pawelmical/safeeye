@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 @MainActor
 final class PasteGuard: ObservableObject {
@@ -31,9 +32,17 @@ final class PasteGuard: ObservableObject {
     @Published private(set) var verified = false
     @Published private(set) var lastAction = "No paste checked yet"
     @Published private(set) var lastReason: String?
+    /// While any app holds secure input, macOS withholds keystrokes from event taps.
+    @Published private(set) var secureInput = false
+    /// Taps macOS disabled and SafeEye re-enabled today.
+    @Published private(set) var restarts = 0
+    // The last stop was a tap or access failure that can heal without user action.
+    @Published private(set) var retry = false
+    // A notice about unchecked pastes was shown for the current outage.
+    private var announced = false
 
     var status: GuardStatus {
-        .resolve(enabled:enabled,live:active,selected:selectedApp != nil,verified:verified)
+        .resolve(enabled:enabled,live:active,selected:selectedApp != nil,secureInput:secureInput,verified:verified)
     }
 
     private func feedback(_ text: String) {
@@ -183,8 +192,6 @@ final class PasteGuard: ObservableObject {
         ports.removeAll()
         if let port { CFMachPortInvalidate(port) }
         port = nil
-        monitor?.invalidate()
-        monitor = nil
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         activation = nil
         report(reason)
@@ -194,6 +201,7 @@ final class PasteGuard: ObservableObject {
         if !Calendar.current.isDateInToday(day) {
             scanned = 0
             blocked = 0
+            restarts = 0
             day = Date()
         }
     }
@@ -201,14 +209,17 @@ final class PasteGuard: ObservableObject {
     @discardableResult
     func install() -> Bool {
         observeLifecycle()
+        supervise()
         stop("Paused")
+        retry = false
         guard suspended.isEmpty else { report("Session inactive"); return false }
         do { vault = try Protected.load() }
         catch { vault = nil; report("Keychain unavailable"); return false }
         guard enabled else { return false }
         guard !apps.isEmpty else { report("No apps selected"); return false }
-        guard AXIsProcessTrusted() else { report("Accessibility denied"); return false }
-        guard CGPreflightPostEventAccess() else { report("Event posting denied"); return false }
+        retry = true
+        guard AXIsProcessTrusted() else { report("Accessibility denied"); announce(); return false }
+        guard CGPreflightPostEventAccess() else { report("Event posting denied"); announce(); return false }
         let callback: CGEventTapCallBack = { _, type, event, context in
             // Synchronous borrowing on the main run loop only.
             nonisolated(unsafe) let borrowed = event
@@ -226,13 +237,16 @@ final class PasteGuard: ObservableObject {
                 userInfo: Unmanaged.passUnretained(self).toOpaque()),
               let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
             report("Tap creation failed")
+            announce()
             return false
         }
         port = tap
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        guard live else { stop("Tap disabled"); return false }
+        guard live else { stop("Tap disabled"); announce(); return false }
         active = true
+        retry = false
+        announced = false
         for app in NSWorkspace.shared.runningApplications { register(app) }
         report("Tap enabled")
         attach()
@@ -241,18 +255,93 @@ final class PasteGuard: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.attach() }
         }
-        // No pasteboard access here. macOS can revoke trust without a tap callback.
-        monitor = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.refreshDay()
-                if !self.authorized || !self.live || (self.endpoint != nil && !self.ready) {
-                    self.stop("Access lost or tap disabled · retry required")
-                }
-            }
+        refreshSecureInput()
+        return true
+    }
+
+    /// One health check every 5 seconds for the life of the app. No pasteboard
+    /// access. macOS can revoke trust or disable a tap without a callback.
+    private func supervise() {
+        guard monitor == nil else { return }
+        monitor = Timer.scheduledTimer(withTimeInterval:5,repeats:true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkHealth() }
         }
         monitor?.tolerance = 1
-        return true
+        #if DEBUG
+        // Test only: disable every tap once, as macOS does after a slow callback.
+        if let index = CommandLine.arguments.firstIndex(of:"--debug-disable-taps-after"),
+           let delay = Double(CommandLine.arguments.dropFirst(index+1).first ?? "") {
+            Task { [weak self] in
+                try? await Task.sleep(for:.seconds(delay))
+                guard let self else { return }
+                for tap in [self.port].compactMap({ $0 }) + Array(self.ports.values) {
+                    CGEvent.tapEnable(tap:tap,enable:false)
+                }
+                self.report("Debug · taps disabled")
+            }
+        }
+        #endif
+    }
+
+    private func checkHealth() {
+        refreshDay()
+        refreshSecureInput()
+        let endpointLive = endpoint.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap:$0) }
+        switch TapRecovery.check(enabled:enabled,suspended:!suspended.isEmpty,authorized:authorized,active:active,
+                                 live:live,endpointLive:endpointLive,retry:retry) {
+        case .none: break
+        case .reenable: restart("Tap disabled")
+        case .reinstall: install()
+        case .stop:
+            stop("Access lost · waiting for permission")
+            retry = true
+            announce()
+        }
+    }
+
+    /// Re-enables every disabled tap at once. Anything pending is cancelled, since
+    /// input may have passed unchecked while a tap was off.
+    private func restart(_ reason: String) {
+        abort("Paste cancelled · protection restarted")
+        for tap in [port].compactMap({ $0 }) + Array(ports.values)
+            where CFMachPortIsValid(tap) && !CGEvent.tapIsEnabled(tap:tap) {
+            CGEvent.tapEnable(tap:tap,enable:true)
+        }
+        refreshDay()
+        restarts += 1
+        lastAction = reason + " · protection restarted"
+        report(lastAction)
+        let endpointLive = endpoint.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap:$0) } ?? true
+        if !live || !endpointLive {
+            // Never invalidate a tap from inside its own callback.
+            Task { [weak self] in self?.install() }
+        } else if watch.app != nil {
+            // Recheck the destination outside the callback.
+            Task { [weak self] in
+                guard let self, let app = self.watch.app, app == NSWorkspace.shared.frontmostApplication else { return }
+                self.attach()
+            }
+        }
+    }
+
+    private func refreshSecureInput() {
+        let on = IsSecureEventInputEnabled()
+        guard on != secureInput else { return }
+        secureInput = on
+        report(on ? "Secure input on · ⌘V hidden" : "Secure input off")
+        if on { announce() } else if active { announced = false }
+    }
+
+    /// Tells the user once per outage that ⌘V in the frontmost selected app is not
+    /// being checked. Only a fixed text is shown.
+    private func announce() {
+        guard enabled, !announced, let app = NSWorkspace.shared.frontmostApplication,
+              apps.contains(app.bundleIdentifier ?? "") else { return }
+        announced = true
+        notice.show(secureInput && active
+                    ? "Another app turned on secure input, such as a password field or Secure Keyboard Entry. SafeEye can’t see ⌘V until it ends."
+                    : "macOS stopped SafeEye from seeing ⌘V. It will retry every 5 seconds. Check the menu.",
+                    title:"SafeEye · ⌘V is not checked")
     }
 
 
@@ -294,6 +383,7 @@ final class PasteGuard: ObservableObject {
             if self.metrics { self.diagnostic(self.verified ? "Field ready" : "Field unverified") }
         }
         if metrics { report("Selected application active") }
+        if secureInput { announce() }
         watch.invalidate = { [weak self] in self?.abort("Paste cancelled · focus changed") }
         register(app)
         endpoint = ports[app]
@@ -355,7 +445,8 @@ final class PasteGuard: ObservableObject {
     private func suppress(_ type: CGEventType, _ event: CGEvent, destination: pid_t? = nil) -> Bool {
         let direct = destination != nil
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            stop(type == .tapDisabledByTimeout ? "Tap timed out · retry required" : "Tap disabled by input · retry required")
+            // The tap is already off. Turn it back on before doing anything else.
+            restart(type == .tapDisabledByTimeout ? "Tap timed out" : "Tap disabled by input")
             return false
         }
         guard type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 9,
@@ -371,10 +462,19 @@ final class PasteGuard: ObservableObject {
             if type == .leftMouseDown, policy.pending == nil, let app = watch.app,
                app.isActive, !panelClick {
                 watch.changed(afterClick:true)
+                // Mouse clicks still arrive under secure input. Keystrokes do not.
+                Task { [weak self] in self?.refreshSecureInput() }
             }
             return false
         }
         let start = DispatchTime.now().uptimeNanoseconds
+        #if DEBUG
+        // Test only: block the first ⌘V long enough for macOS to disable the tap.
+        if Self.stallOnce {
+            Self.stallOnce = false
+            Thread.sleep(forTimeInterval:3)
+        }
+        #endif
         defer { measure("callback",start) }
         let pid = event.getIntegerValueField(.eventTargetUnixProcessID)
         guard let app = NSWorkspace.shared.frontmostApplication else {
@@ -576,6 +676,7 @@ final class PasteGuard: ObservableObject {
         }
     }
     #if DEBUG
+    private static var stallOnce = CommandLine.arguments.contains("--debug-stall-once")
     private let metrics = CommandLine.arguments.contains("--metrics")
     #else
     private var metrics: Bool { false }

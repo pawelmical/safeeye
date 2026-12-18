@@ -75,16 +75,38 @@ struct PasteOutcome {
 
 enum GuardStatus: String {
     case paused = "Protection paused"
-    case unavailable = "Protection unavailable"
+    case unavailable = "Not checking ⌘V"
     case outside = "Outside selected apps"
+    case secureInput = "Secure input hides ⌘V"
     case unverified = "Unable to verify field"
     case ready = "Ready to check ⌘V"
 
-    static func resolve(enabled: Bool, live: Bool, selected: Bool, verified: Bool) -> Self {
+    /// Secure input matters only where SafeEye should check a paste: while it is
+    /// on, macOS withholds keystrokes from event taps.
+    static func resolve(enabled: Bool, live: Bool, selected: Bool, secureInput: Bool = false,
+                        verified: Bool) -> Self {
         guard enabled else { return .paused }
         guard live else { return .unavailable }
         guard selected else { return .outside }
+        guard !secureInput else { return .secureInput }
         return verified ? .ready : .unverified
+    }
+
+    /// The states in which a ⌘V in a selected app may reach it unchecked.
+    var unprotected: Bool { self == .unavailable || self == .secureInput }
+}
+
+/// macOS disables an event tap whose callback is too slow and after some input.
+/// Protection must come back by itself: re-enable the taps at once, reinstall
+/// when that does not take, and only wait when access itself is gone.
+enum TapRecovery {
+    enum Action: Equatable { case none, reenable, reinstall, stop }
+    static func check(enabled: Bool, suspended: Bool, authorized: Bool, active: Bool,
+                      live: Bool, endpointLive: Bool?, retry: Bool) -> Action {
+        guard enabled, !suspended else { return .none }
+        guard authorized else { return active ? .stop : .none }
+        if active { return live && endpointLive != false ? .none : .reenable }
+        return retry ? .reinstall : .none
     }
 }
 

@@ -159,8 +159,23 @@ Redacted copy checks the clipboard before clearing it. The check, clear
 and write are separate operations. Cancellation cannot recall a posted key.
 A blocked count records a denied detected transaction, never proof of delivery.
 
-A disabled tap or revoked permission can allow events through. Tap callbacks
-and a five-second health timer update status. Delays are possible. A running
+A disabled tap or revoked permission can allow events through. macOS
+disables a tap after a slow callback, sometimes without notifying it. A
+disable notice re-enables every tap at once. A health check every five
+seconds re-enables taps it finds off, reinstalls them when that fails, and
+retries after lost permissions return. A pending paste is cancelled on
+every restart. Restarts are counted in the menu. Until the next check, a
+⌘V in an app whose process tap was disabled meets the session tap, which
+holds it unverified; if the session tap itself was disabled without notice,
+a paste in that window is unchecked.
+While any app holds secure input (a password field, or Secure Keyboard
+Entry in Terminal), macOS withholds keystrokes from event taps. In a
+synthetic test, a ⌘V reached the receiver unchecked while another process
+held secure input. SafeEye cannot prevent this. It checks
+`IsSecureEventInputEnabled` every five seconds and on clicks in selected
+apps, shows "Secure input hides ⌘V" and tells the user once per episode
+when a selected app is frontmost. It cannot reliably name the app holding
+secure input. A running
 tap alone cannot establish that a specific app supports all AX queries.
 Ad hoc signatures can invalidate Accessibility or Keychain permissions on rebuild.
 

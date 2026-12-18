@@ -16,7 +16,8 @@ struct SafeEyeMenu: App {
     private var symbol: String {
         switch guardTap.status {
         case .paused: "eye.slash"
-        case .unavailable, .unverified: "exclamationmark.shield"
+        case .unavailable, .secureInput: "eye.trianglebadge.exclamationmark"
+        case .unverified: "exclamationmark.shield"
         case .outside: "eye"
         case .ready: "eye.fill"
         }
@@ -48,6 +49,13 @@ struct ControlMenu: View {
             if let app = service.selectedApp {
                 Text(app).font(.headline)
             }
+            if service.status == .secureInput {
+                Text("Another app turned on secure input, such as a password field or Terminal’s Secure Keyboard Entry. macOS hides ⌘V from SafeEye until it ends.")
+                    .font(.caption).foregroundStyle(.orange)
+            } else if service.status == .unavailable && service.enabled {
+                Text(service.retry ? "⌘V is not being checked. SafeEye retries every 5 seconds." : "⌘V is not being checked.")
+                    .font(.caption).foregroundStyle(.red)
+            }
             if service.status == .unverified {
                 Text("Click a text field. If the shield stays visible, SafeEye cannot confirm the destination.").font(.caption)
             } else if service.status == .outside {
@@ -71,6 +79,9 @@ struct ControlMenu: View {
             LabeledContent("Scanned today", value: String(service.scanned))
             LabeledContent("Secrets blocked", value: String(service.blocked))
             LabeledContent("Last protected event", value: service.last)
+            if service.restarts > 0 {
+                LabeledContent("Protection restarts today", value: String(service.restarts))
+            }
             Divider()
             Toggle("On-device AI · " + (Intelligence.available ? "available" : "unavailable"), isOn: $service.ai)
             Button("Protected Secrets…") { Preferences.shared.show(secrets: true) }
