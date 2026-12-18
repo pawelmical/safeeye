@@ -149,6 +149,7 @@ front. Only use these flags with the synthetic fixtures.
 | `--arm-extra` | `--check-plain` | Click Continue as Plain Text, one request, a new generation and one ordinary delivery |
 | `--arm-sensitive` | `--check-sensitive` | Click Paste Sensitive Text Once, one request, a new generation and one synthetic secret edit |
 | `--arm-hold` | `--check-cancel` | Click Cancel, check the cancel decision and 22 seconds with no edit |
+| `--arm-image` | `--check-hold` | Image-only clipboard: guard metrics show `Paste requested` with no `Paste held`, no warning panel, and the text field stays unchanged for 22 seconds |
 
 For these last four button cases, append `--exercise-warning <guard-pid>`
 to the Debug driver arguments to press the real button using AXPress. Use

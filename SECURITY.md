@@ -64,8 +64,14 @@ Both representations enter the transaction digest. The binary identifier
 is treated as metadata, not scanned as prose. These fields are forgeable
 and never identify the target or exempt other representations from checks.
 Opaque types are not fetched. Unknown types, decoding failures, oversized or
-unreadable data prevent replay. This can interrupt ordinary rich, file or image
+unreadable data prevent replay. This can interrupt ordinary rich or file
 pastes. Providers may stall or allocate memory before byte limits can be checked.
+
+A clipboard where every item holds only PNG, TIFF, JPEG, HEIC, HEIF, GIF,
+WebP, BMP or AVIF data pastes without a prompt. SafeEye never reads the image
+bytes, so text shown in an image and image metadata are not checked. SVG, PDF,
+files and images that come with text, HTML, a source URL or any other type
+keep the rules above.
 
 The optional plain text fallback authorizes one replacement during inspection
 when HTML or RTF parsing fails. It requires a complete capture, one nonempty

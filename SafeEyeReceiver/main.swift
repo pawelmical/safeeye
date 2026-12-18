@@ -89,7 +89,8 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
         let sensitive = CommandLine.arguments.contains("--arm-sensitive")
         let extra = CommandLine.arguments.contains("--arm-extra")
         let everyday = CommandLine.arguments.contains("--arm-mixed")
-        if hold || sensitive || extra || everyday || format || CommandLine.arguments.contains("--arm-series") {
+        let image = CommandLine.arguments.contains("--arm-image")
+        if hold || sensitive || extra || everyday || format || image || CommandLine.arguments.contains("--arm-series") {
             Task { @MainActor in
                 let deadline = ContinuousClock.now + .seconds(3)
                 while !NSApp.isActive || !windows[0].isKeyWindow || fields[0].currentEditor() == nil
@@ -97,7 +98,16 @@ final class Receiver: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTe
                     guard ContinuousClock.now < deadline else { fail("Activation timeout"); return }
                     try? await Task.sleep(for:.milliseconds(25))
                 }
-                if format || formatSecret {
+                if image {
+                    // A synthetic 2×2 bitmap, the shape AppKit writes for a copied image.
+                    let bitmap = NSImage(size:NSSize(width:2,height:2))
+                    bitmap.lockFocus(); NSColor.systemBlue.setFill(); NSRect(x:0,y:0,width:2,height:2).fill(); bitmap.unlockFocus()
+                    guard let tiff = bitmap.tiffRepresentation,
+                          let version = Fixture.write(.general,types:["public.tiff":tiff])
+                    else { fail("Fixture unavailable"); return }
+                    // A text field ignores image data, so a delivered paste leaves it unchanged.
+                    report("Ready for hold · generation \(version)")
+                } else if format || formatSecret {
                     let value = formatSecret ? marker : "SafeEye-1"
                     var types = Fixture.list(value)
                     types["public.html"] = Data("<span class=\"theme-dark\">\(value)</span>".utf8)

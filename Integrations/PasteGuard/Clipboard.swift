@@ -13,6 +13,7 @@ struct ClipboardSnapshot: Sendable {
     enum Source: String, Sendable {
         case plain = "Plain text", combined = "Combined text", html = "HTML", rtf = "RTF"
         case link = "Link", title = "Link title", attribute = "HTML link", formats = "Clipboard formats"
+        case image = "Image"
     }
     enum Delivery: Equatable, Sendable {
         case original, plain(Stamp), ask
@@ -46,6 +47,18 @@ struct ClipboardSnapshot: Sendable {
     private static let maximum = 1_048_576
     private static let plain = ["public.utf8-plain-text","public.utf16-plain-text","public.utf16-external-plain-text"]
     private static let rich = ["public.html","public.rtf","public.url","public.url-name"]
+    // Binary raster formats only. SVG is XML text and PDF can carry text, so neither qualifies.
+    private static let raster: Set<String> = [
+        "public.png","public.tiff","public.jpeg","public.heic","public.heif",
+        "com.compuserve.gif","org.webmproject.webp","com.microsoft.bmp","public.avif"
+    ]
+    private static func isRaster(_ key: String) -> Bool {
+        if raster.contains(key) { return true }
+        // Legacy AppKit names such as "Apple PNG pasteboard type" resolve to public.png.
+        guard let type = UTType(tag:key,tagClass:UTTagClass(rawValue:"com.apple.nspboard-type"),conformingTo:nil)
+        else { return false }
+        return raster.contains(type.identifier)
+    }
     private static let sourceURL = "org.chromium.source-url"
     private static let sourceFrame = "org.chromium.internal.source-rfh-token"
 
@@ -68,6 +81,9 @@ struct ClipboardSnapshot: Sendable {
     private let candidates: [Candidate]
     private let problem: String?
     private let plainCopyText: String?
+    // Every item holds raster image data and nothing else. Image bytes are never
+    // read, so there is no text to scan and the original may be replayed.
+    private let imagesOnly: Bool
 
     @MainActor static func capture(_ board: NSPasteboard, version: Int) throws -> Self {
         guard board.changeCount == version else { throw Failure.changed }
@@ -110,6 +126,8 @@ struct ClipboardSnapshot: Sendable {
         var combined = [String]()
         var copy: String?
         var mayCopy = items.count == 1
+        let images = !items.isEmpty && items.count <= 16
+            && items.allSatisfy { (1...16).contains($0.count) && $0.keys.allSatisfy(Self.isRaster) }
         for item in items.prefix(16) {
             guard (1...16).contains(item.count) else { complete = false; continue }
             append(Data([UInt8(item.count)]))
@@ -121,7 +139,7 @@ struct ClipboardSnapshot: Sendable {
                 guard bytes.count <= Self.maximum - size else { complete = false; mayCopy = false; continue }
                 size += bytes.count
                 append(Data(key.utf8)); append(bytes)
-                if key == Self.sourceFrame { continue }
+                if images || key == Self.sourceFrame { continue }
                 if key == Self.sourceURL {
                     if bytes.count <= 8192, let value = String(data:bytes,encoding:.utf8) {
                         origin = value
@@ -198,7 +216,7 @@ struct ClipboardSnapshot: Sendable {
                 copy = plainValue
             }
         }
-        if !complete || scans.isEmpty { issue = issue ?? "Incomplete scan" }
+        if !images && (!complete || scans.isEmpty) { issue = issue ?? "Incomplete scan" }
         if combined.count > 1 {
             scans.append(Candidate(text:combined.joined(separator:"\n"),source:.combined))
             scans.append(Candidate(text:combined.joined(),source:.combined))
@@ -206,7 +224,9 @@ struct ClipboardSnapshot: Sendable {
         candidates = scans
         plainCopyText = mayCopy ? copy : nil
         problem = issue
-        stamp = Stamp(version:version,digest:Data(hash.finalize()),bytes:size,canReplay:complete && !scans.isEmpty)
+        imagesOnly = images
+        stamp = Stamp(version:version,digest:Data(hash.finalize()),bytes:size,
+                      canReplay:complete && (images || !scans.isEmpty))
     }
 
     @MainActor func replaceWithPlain(on board: NSPasteboard, authorized: Stamp?) -> Stamp? {
@@ -241,6 +261,10 @@ struct ClipboardSnapshot: Sendable {
     }
 
     func inspect(vault: Protected, ai: Bool) async -> Assessment? {
+        if imagesOnly && stamp.canReplay && problem == nil {
+            return Assessment(finding:Finding(verdict:.allow,category:"Image",method:"No text to scan"),
+                              source:.image,original:true)
+        }
         var pending: (Finding,Source)?
         var issue = problem
         var original = stamp.canReplay
