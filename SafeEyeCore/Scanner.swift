@@ -133,6 +133,10 @@ enum Scanner {
             }
             guard !value.hasPrefix("sha1-"), !value.hasPrefix("sha256-"),
                   !value.hasPrefix("sha384-"), !value.hasPrefix("sha512-") else { return }
+            // A path of names such as `/run/secrets/db_password` or `//Private/OpenAI/credential`.
+            let segments = value.split(separator: "/")
+            if value.contains("/"), segments.count >= 2, value.utf8.count <= 128,
+               segments.allSatisfy({ !generated(String($0)) && CodeExpression.nameLike(String($0)) }) { return }
             let letters = value.utf8.allSatisfy { isLetter($0) || $0 == 95 || $0 == 45 }
             // Letter-only values are code identifiers unless their case changes like random text.
             if letters && !randomCase(value) { return }

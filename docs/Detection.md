@@ -86,10 +86,41 @@ Code evidence must be local to the line. Any one of these counts:
   and ending right before the key, e.g. `let`, `var`, `const`, `val`, `auto`,
   `String` or `private let`. Prose such as `my private password = …` and
   earlier statements such as `// private key setup; password = …` do not count;
-- a `self.`, `this.` or `cls.` target starting the statement;
-- an open parenthesis before the key (a parameter list).
+- a `self.`, `this.` or `cls.` target right before the key, a Ruby `@` or a
+  PHP `$` variable;
+- an open parenthesis before the key (a parameter list). When a callee name
+  precedes it (`login(`, `create!(`), the key is a labelled or keyword argument;
+- attributes and Swift bindings before the declaration: `@State private var`,
+  `guard let`, `if let` (whose value ends at `,`, `{` or `else`), `case`;
+- a type body or destructuring declaration on the line: `type X = {`,
+  `interface X {`, `enum X {`, `const { … } =`;
+- an SQL statement on the line (`UPDATE … SET`, `INSERT INTO`, `SELECT`),
+  where a literal would be quoted.
 
 Whitespace around `=` is not code evidence.
+
+The value itself can also show code. A bounded expression reader
+(`SafeEyeCore/Expression.swift`, at most 512 UTF-16 units) accepts identifiers,
+member access, `::` paths, implicit members (`.password`), calls with labelled
+or keyword arguments, subscripts, collection literals, Ruby symbols, `try`,
+`await`, `new`, `lambda`, `??`, `?:`, `||`, `&&`, `or`, `and`, comparisons, the
+ternary operator and `$( … )` substitution. Anything else falls back to the
+rules below. When it parses, the value is harmless if it has code evidence: one
+of the line signals above, a keyword, an operator, two chained method calls,
+a keyword argument, a subscript by a quoted name, substitution, or a name or
+literal inside it that ends with the key (`get_password`, `.password`,
+`'password'`, `"OpenAI:ApiKey"`). Every string literal inside must still name
+something: empty, a placeholder, an environment or key name, prose, or a short
+tag such as `1h`. A literal with five or more letters and digits mixed together
+(`Winter2026`), six or more digits, or random-looking case makes the whole
+value a literal. Algorithm names such as `sha256` and `base64` are names.
+A lone identifier still needs the older rules, except a snake_case or
+digit-free name passed as a labelled or keyword argument.
+
+Declared code the reader does not cover (a Rust `match`, for example) is
+harmless when it has at least two identifiers, every quoted part names
+something, no identifier looks generated (letters and digits alternating more
+than once, or four of each) and no number has six or more digits.
 
 | Value | Class |
 | --- | --- |
@@ -102,6 +133,13 @@ Whitespace around `=` is not code evidence.
 | Reference without evidence, spaced `=` (`password = app.Synthetic123`, `password = Winter(Summer)`) | ambiguous |
 | Reference without evidence, unspaced `=` (`password=app.Synthetic123`) | literal |
 | Same name as the key (`self.password = password`) | harmless with declaration or member evidence, otherwise literal |
+| Expression with code evidence, as described above (`try container.decode(String.self, forKey: .password)`, `request.form['password']`, `Field(..., min_length=8)`, `process.env.X ?? fail("X")`) | harmless |
+| The same with a password-like literal inside (`hash("Winter2026!")`, `os.getenv("X", "Winter2026!")`) | literal |
+| `${NAME:?message}` | harmless. `${NAME:-default}` classifies the default. |
+| Entirely one interpolation: `\(token)`, `#{token}`, f-string `{token}`, `%(NAME)s` | harmless |
+| Terraform reference: `var.x`, `local.x`, `data.x.y.z` | harmless |
+| `"Bearer " + token`, `"$(command)"`, JSX `password={password}` | harmless when no password-like literal is involved |
+| Empty quoted default, e.g. `token: str = ""` | harmless |
 | Anything else, including calls with literal arguments | literal |
 
 ### Value extent
@@ -186,17 +224,25 @@ Entropy never produces BLOCK.
 
 ## Known false positives (BLOCK or REVIEW)
 
-- Literal env defaults (`os.getenv("X", "dev")`) and non-env subscripts
-  (`credentials["password"]`) block.
-- `{ apiKey: config.apiKey }` blocks because `:` references are YAML-like literals.
+- An env default without other evidence (`password = os.getenv("X", "dev")`)
+  blocks. With a mirrored name (`os.getenv("DB_PASSWORD", "dev")`) it is allowed.
 - Python or INI-like `password = vault.read()` without code evidence or a mirrored
-  name is REVIEW. TypeScript class fields with only `private` are REVIEW.
+  name is REVIEW. A TypeScript class field `private apiKey: string` without a
+  type line is REVIEW.
 - YAML `password: String` is REVIEW. `changeme` and single-quoted variables are REVIEW.
 - A short `Bearer word` is REVIEW unless the word is a prose term, also inside sentences.
-- `{{ … }}` placeholders with digits, "Authorization: Bearer tokens are…", and
-  OpenAPI `token:` followed by a nested key still block.
+- `{{ … }}` placeholders with digits and "Authorization: Bearer tokens are…" still block.
 
 ## Known false negatives
+
+- A letters-only literal inside a code expression with evidence is allowed:
+  `let password = hash("correcthorse")`, or a mirrored env lookup with a default
+  such as `os.getenv("DB_PASSWORD", "postgres")`. Literals with digits, long
+  numbers or random case still block. Long random values still reach the
+  entropy pass.
+- Unchanged from before the code evidence rules: a quoted JSX value in braces
+  (`password={"…"}`) and SQL without `=` (`ALTER ROLE app WITH PASSWORD '…'`)
+  are not matched by the assignment rule at all.
 
 These are accepted risks. Use Protected Secrets for values without a recognisable format.
 
@@ -219,7 +265,7 @@ These are accepted risks. Use Protected Secrets for values without a recognisabl
 
 ## Test methodology
 
-`Tests/FalsePositiveChecks.swift` contains 248 named scenarios. Each has an ID,
+`Tests/FalsePositiveChecks.swift` contains 501 named scenarios. Each has an ID,
 group, expected verdict and rationale. Synthetic values are generated at runtime
 from a fixed seed and fragments such as `"gh" + "p_"`. Failure output names the
 case and both verdicts but never prints input. Protected cases use an in-memory
@@ -236,12 +282,33 @@ verdicts without failing.
 | POS | 26 | Provider tokens, literal assignments, REVIEW positives |
 | MIX | 28 | Harmless and sensitive candidates together, bypass attempts |
 | EDGE | 15 | Empty, CRLF, Unicode, NUL, zero width, long lines, size limit |
+| CODE | 198 | Ordinary source code that names credentials but holds none: Swift, Python, TypeScript, JavaScript, Go, Rust, Java, Kotlin, C#, PHP, Ruby, SQL, YAML, Terraform, shell, Dockerfile, GraphQL, protobuf |
+| CADV | 55 | Credentials hidden in the code shapes CODE allows (literal arguments, defaults, fallbacks, enum values, JSX, SQL, substitution), plus REVIEW and ALLOW controls |
 | AUD | 100 | Independent review findings as pairs (three rounds): spaced and unspaced, quoted and unquoted, declarations and prose, placeholders and plausible passwords, provider boundaries, strong and weak entropy context, bearer, registered overrides, mixed inputs, harmless prefixes followed by text after unmatched closers or quotes, commas joined after closing quotes, and the matching ALLOW controls |
 
 One expectation change is explicit. MIX-23 (`db.password = Correct.Horse`), MIX-24
 (`password = Correct.Horse`) and MIX-28 (`my password = Correct.Horse`) moved from
 BLOCK to REVIEW. The review asked for REVIEW when a spaced reference-shaped value
 lacks code evidence. None of them is ALLOW.
+
+## Code evidence results (20 December 2026, this Mac)
+
+The CODE corpus came in three parts. The first 86 snippets were used to build
+the rules. The next 62 and 50 were written before they were run, to check that
+the rules were not fitted to the first part.
+
+| Corpus | `main` (e2658cc) | This change |
+| --- | ---: | ---: |
+| CODE, 198 snippets flagged | 86 (76 BLOCK, 10 REVIEW) | 0 |
+| Third part, 50 snippets flagged, before any tuning on it | 22 (17 BLOCK, 5 REVIEW) | 4 (3 BLOCK, 1 REVIEW) |
+| CADV expected BLOCK, blocked | 52/52 | 52/52 |
+| Previous 248 scenarios matching | 248/248 | 248/248 |
+
+The four flagged snippets of the third part (a TypeScript enum, `UPDATE … SET`,
+`VAR=$(…) cmd` and `x: SecretStr`) were fixed afterwards. 200,000 generated
+inputs from code fragments ran without a crash. Median scan time for 10 KiB of
+credential-named source lines rose from 1.95 ms to 2.7 ms. The prose benchmark
+is unchanged at about 1.33 ms.
 
 ## Measured results (16 December 2026, this Mac)
 
