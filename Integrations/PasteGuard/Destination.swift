@@ -21,14 +21,17 @@ struct DestinationSnapshot {
         sameWindow && [kAXTextAreaRole,kAXTextFieldRole].contains(role)
     }
 
-    static func sample(_ app: NSRunningApplication, epoch: UInt64) -> Self? {
+    static func sample(_ app: NSRunningApplication, epoch: UInt64,
+                       focusFailure: (AXError) -> Void = { _ in }) -> Self? {
         guard !app.isTerminated, let bundle = app.bundleIdentifier, let url = app.bundleURL else { return nil }
         let pid = app.processIdentifier
         let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.08)
         func read(_ key: String) -> AXUIElement? {
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element,key as CFString,&value) == .success,
+            let result = AXUIElementCopyAttributeValue(element,key as CFString,&value)
+            if result != .success && key == kAXFocusedUIElementAttribute { focusFailure(result) }
+            guard result == .success,
                   let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
             let child = value as! AXUIElement
             var owner: pid_t = 0
@@ -59,6 +62,7 @@ final class DestinationWatch {
     private var observer: AXObserver?
     private var sampling: Task<Void,Never>?
     private var requestedAccessibility = false
+    private var requestedEnhancedUI = false
     private(set) var app: NSRunningApplication?
     private(set) var snapshot: DestinationSnapshot?
     private(set) var epoch: UInt64 = 0
@@ -69,6 +73,7 @@ final class DestinationWatch {
         sampling?.cancel()
         sampling = nil
         requestedAccessibility = false
+        requestedEnhancedUI = false
         epoch &+= 1
         snapshot = nil
         if let observer {
@@ -88,11 +93,43 @@ final class DestinationWatch {
         return matches
     }
 
+    // ChatGPT can report no focused element until its web accessibility tree
+    // is enabled. Never use the request result as evidence of a focused field.
+    static func needsEnhancedUI(bundle: String?, focusError: AXError?, attempted: Bool) -> Bool {
+        bundle == "com.openai.codex" && focusError == .noValue && !attempted
+    }
+
+    private func requestEnhancedUI(_ app: NSRunningApplication, generation: UInt64) {
+        requestedEnhancedUI = true
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root,0.08)
+        let key = "AXEnhancedUserInterface" as CFString
+        var value: CFTypeRef?
+        var writable: DarwinBoolean = false
+        guard AXUIElementCopyAttributeValue(root,key,&value) == .success,
+              value as? Bool == false,
+              AXUIElementIsAttributeSettable(root,key,&writable) == .success, writable.boolValue,
+              epoch == generation, app.isActive, !app.isTerminated,
+              NSWorkspace.shared.frontmostApplication == app else { return }
+        // Some builds return notImplemented even when the tree becomes available.
+        // Only a subsequent normal sample can establish the destination.
+        _ = AXUIElementSetAttributeValue(root,key,kCFBooleanTrue)
+    }
+
     func changed(afterClick: Bool = false) {
         refresh(afterClick:afterClick) { [weak self] generation in
             guard let self, let app = self.app, self.observer != nil else { return nil }
             guard app.isActive, !app.isTerminated else { return nil }
-            if let fresh = DestinationSnapshot.sample(app,epoch:generation) { return fresh }
+            var focusError: AXError?
+            if let fresh = DestinationSnapshot.sample(app,epoch:generation,focusFailure:{ focusError = $0 }) {
+                return fresh
+            }
+            guard self.epoch == generation else { return nil }
+            if Self.needsEnhancedUI(bundle:app.bundleIdentifier,focusError:focusError,
+                                    attempted:self.requestedEnhancedUI) {
+                self.requestEnhancedUI(app,generation:generation)
+                return nil
+            }
             // Electron can defer its web accessibility tree until an assistive
             // client requests it. No focus, selection or value is set here.
             if !self.requestedAccessibility, self.epoch == generation,

@@ -45,6 +45,10 @@ AX observers examine foreground focus identity and roles in selected apps.
 If the field is unavailable and the app reports its manual accessibility
 flag as disabled, SafeEye can request that the foreground process expose
 its accessibility tree using [AXManualAccessibility](https://www.electronjs.org/docs/latest/tutorial/accessibility).
+In ChatGPT (`com.openai.codex`), if the focused window is available but the
+focused element returns no value, SafeEye can also enable the app's
+`AXEnhancedUserInterface` flag when it is off and writable. SafeEye still
+requires a fresh, verified text field before allowing a paste.
 This can increase the client's resource use. It does not grant system access.
 SafeEye does not turn off accessibility features other clients may rely on.
 SafeEye does not query text values or titles there. The test driver alone

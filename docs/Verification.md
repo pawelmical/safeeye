@@ -27,6 +27,16 @@ frameworks even when the OS reports model availability.
 
 ## Manual delivery
 
+For ChatGPT, check the first activation separately from a warmed session.
+With SafeEye running, open a fresh ChatGPT process, click the composer and
+wait up to five seconds for the filled eye. A paste attempted before the
+field is ready must stay cancelled. Once ready, press ⌘V again with a
+fabricated ordinary fixture and confirm exactly one edit. Repeat with a
+synthetic credential, cancel the warning and check for zero edits. Do
+not submit the draft. Repeat the ordinary control. Switching windows
+during a pending decision must cancel it. Record the client version and
+distinguish field readiness from observed edits.
+
 Quit other copies. Run the receiver test in README. Confirm the destination
 counts after each step. An ordinary delivery both before and after the
 block is essential. Use the separate SafeEyeReceiver target. With protection paused,
