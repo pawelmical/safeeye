@@ -78,17 +78,19 @@ enum GuardStatus: String {
     case unavailable = "Not checking ⌘V"
     case outside = "Outside selected apps"
     case secureInput = "Secure input hides ⌘V"
+    case permission = "App permission required"
     case unverified = "Unable to verify field"
     case ready = "Ready to check ⌘V"
 
     /// Secure input matters only where SafeEye should check a paste: while it is
     /// on, macOS withholds keystrokes from event taps.
     static func resolve(enabled: Bool, live: Bool, selected: Bool, secureInput: Bool = false,
-                        verified: Bool) -> Self {
+                        verified: Bool, targetAllowed: Bool = true) -> Self {
         guard enabled else { return .paused }
         guard live else { return .unavailable }
         guard selected else { return .outside }
         guard !secureInput else { return .secureInput }
+        guard targetAllowed else { return .permission }
         return verified ? .ready : .unverified
     }
 

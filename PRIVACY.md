@@ -53,3 +53,10 @@ This can increase the client's resource use. It does not grant system access.
 SafeEye does not turn off accessibility features other clients may rely on.
 SafeEye does not query text values or titles there. The test driver alone
 checks its own receiver window title. Transient SHA-256 digests stay in memory.
+
+On macOS 27.3 or later, SafeEye checks the macOS permission for each
+selected target separately. The menu bar activity indicator is controlled
+by macOS. A listed application does not establish that its clipboard or
+document contents were read. SafeEye stores the last observed operating
+system version locally to run a startup check after changes. That check
+does not inspect the clipboard, enter text or send a test keystroke.

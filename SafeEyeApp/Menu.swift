@@ -17,7 +17,7 @@ struct SafeEyeMenu: App {
         switch guardTap.status {
         case .paused: "eye.slash"
         case .unavailable, .secureInput: "eye.trianglebadge.exclamationmark"
-        case .unverified: "exclamationmark.shield"
+        case .permission, .unverified: "exclamationmark.shield"
         case .outside: "eye"
         case .ready: "eye.fill"
         }
@@ -56,7 +56,10 @@ struct ControlMenu: View {
                 Text(service.retry ? "⌘V is not being checked. SafeEye retries every 5 seconds." : "⌘V is not being checked.")
                     .font(.caption).foregroundStyle(.red)
             }
-            if service.status == .unverified {
+            if service.permissionMissing {
+                Text("Allow this app in Privacy & Security → " + AppAccess.pane + " → SafeEye.")
+                    .font(.caption).foregroundStyle(.orange)
+            } else if service.status == .unverified {
                 Text("Click a text field. If the shield stays visible, SafeEye cannot confirm the destination.").font(.caption)
             } else if service.status == .outside {
                 Text("Paste Guard is enabled for selected apps only.").font(.caption)
@@ -67,11 +70,11 @@ struct ControlMenu: View {
             if let reason = service.lastReason {
                 LabeledContent("Last warning",value:reason).font(.caption)
             }
-            if !service.active && service.enabled {
+            if (!service.active || service.permissionMissing) && service.enabled {
                 HStack {
                     Button("Request or retry access") { service.requestAccess(); service.install() }
-                    Button("Accessibility settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    Button("Privacy & Security") {
+                        service.openPrivacySettings()
                     }
                 }
             }
@@ -161,9 +164,13 @@ struct SettingsView: View {
     @State private var value = ""
     @State private var note = ""
     @State private var catalog: [AppCatalog.Entry] = []
+    @State private var missing = Set<String>()
     private func refresh() {
         let common = PasteGuard.defaults + ["com.apple.Terminal", "com.googlecode.iterm2", "com.apple.Safari", "com.google.Chrome"]
         catalog = AppCatalog.entries(Set(service.apps + common))
+        missing = Set(catalog.filter {
+            service.apps.contains($0.id) && !$0.urls.isEmpty && !AppAccess.system.allows($0.id)
+        }.map(\.id))
     }
 
     var body: some View {
@@ -205,6 +212,10 @@ struct SettingsView: View {
                                 }
                                 VStack(alignment: .leading) {
                                     Text(item.name)
+                                    if service.apps.contains(id) && !item.urls.isEmpty {
+                                        Text(missing.contains(id) ? "Permission required" : "Permission granted at last check")
+                                            .font(.caption).foregroundStyle(missing.contains(id) ? Color.orange : Color.secondary)
+                                    }
                                     Text(id).font(.caption).foregroundStyle(.secondary)
                                     if item.urls.count > 1 { Text("All matching installations").font(.caption) }
                                 }
@@ -213,7 +224,12 @@ struct SettingsView: View {
                     }
                 }
                 .onAppear { refresh() }
+                .onChange(of:service.apps) { refresh() }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in refresh() }
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in refresh() }
+                if !missing.isEmpty {
+                    Button("Privacy & Security → " + AppAccess.pane) { service.openPrivacySettings() }
+                }
                 Button("Refresh applications") { refresh() }
                 Button("Add application…") {
                     let chooser = NSOpenPanel()

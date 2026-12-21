@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 sh scripts/check.sh
 export TMPDIR="$PWD/.build/tmp" CLANG_MODULE_CACHE_PATH="$PWD/.build/check-cache"
+swiftc -swift-version 6 SafeEyeCore/*.swift Integrations/PasteGuard/AppAccess.swift Tests/CompatibilityChecks.swift -o .build/compatibility
+.build/compatibility
 swiftc -swift-version 6 SafeEyeCore/*.swift Tests/TransactionChecks.swift -o .build/transaction
 .build/transaction
 swiftc -swift-version 6 SafeEyeCore/*.swift Tests/HealthChecks.swift -o .build/health
