@@ -41,8 +41,34 @@ final class PasteGuard: ObservableObject {
     // A notice about unchecked pastes was shown for the current outage.
     private var announced = false
 
+    // Display state only. The guard checks the actual target again before delivery.
+    @Published private(set) var permissionMissing = false
+
+    private func checkSystemVersion() {
+        #if DEBUG
+        // Isolated receiver tests must not mark the user's system as checked.
+        guard !metrics else { return }
+        #endif
+        let defaults = UserDefaults.standard
+        let key = "lastLaunchSystemVersion"
+        let check = SystemCheck(previous:defaults.string(forKey:key),
+                                current:ProcessInfo.processInfo.operatingSystemVersionString)
+        guard enabled, check.changed else { return }
+        var startupIssue: String?
+        let missing = AppCatalog.entries(Set(apps)).filter {
+            !$0.urls.isEmpty && !AppAccess.system.allows($0.id)
+        }
+        if !active { startupIssue = message }
+        else if !missing.isEmpty { startupIssue = "Review app permissions in Settings." }
+        else if ai && !Intelligence.available { startupIssue = "On-device AI unavailable. Local rules remain active." }
+        if let startupIssue {
+            notice.show(startupIssue,title:"SafeEye · System check")
+        }
+        defaults.set(check.current,forKey:key)
+    }
+
     var status: GuardStatus {
-        .resolve(enabled:enabled,live:active,selected:selectedApp != nil,secureInput:secureInput,verified:verified)
+        .resolve(enabled:enabled,live:active,selected:selectedApp != nil,secureInput:secureInput,verified:verified,targetAllowed:!permissionMissing)
     }
 
     private func feedback(_ text: String) {
@@ -50,6 +76,8 @@ final class PasteGuard: ObservableObject {
         report(text)
         let hint: String
         switch text {
+        case "App permission required":
+            hint = "Review SafeEye in Privacy & Security → " + AppAccess.pane + "."
         case "Unable to verify destination":
             hint = "SafeEye couldn’t confirm the text field. Click it and press ⌘V again."
         case "Paste cancelled · focus changed", "Paste cancelled · application changed":
@@ -80,7 +108,14 @@ final class PasteGuard: ObservableObject {
 
     private var authorized: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
     func requestAccess() {
-        if !AXIsProcessTrusted() {
+        if AppAccess.system.scoped {
+            // macOS 27.3 uses a user-selected app list. Never ask for all targets.
+            if !AXIsProcessTrusted() || permissionMissing {
+                openPrivacySettings()
+            } else if !CGPreflightPostEventAccess() {
+                _ = CGRequestPostEventAccess()
+            }
+        } else if !AXIsProcessTrusted() {
             // Verified SDK constant imported as mutable global under Swift 6.
             let key = "AXTrustedCheckOptionPrompt"
             _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
@@ -88,6 +123,13 @@ final class PasteGuard: ObservableObject {
             _ = CGRequestPostEventAccess()
         }
     }
+    func openPrivacySettings() {
+        let pane = AppAccess.system.scoped ? "" : "?Privacy_Accessibility"
+        if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security" + pane) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     private var live: Bool {
         guard let port else { return false }
         return CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port)
@@ -213,12 +255,13 @@ final class PasteGuard: ObservableObject {
         stop("Paused")
         retry = false
         guard suspended.isEmpty else { report("Session inactive"); return false }
+        defer { checkSystemVersion() }
         do { vault = try Protected.load() }
         catch { vault = nil; report("Keychain unavailable"); return false }
         guard enabled else { return false }
         guard !apps.isEmpty else { report("No apps selected"); return false }
         retry = true
-        guard AXIsProcessTrusted() else { report("Accessibility denied"); announce(); return false }
+        guard AXIsProcessTrusted() else { report(AppAccess.pane + " permission required"); announce(); return false }
         guard CGPreflightPostEventAccess() else { report("Event posting denied"); announce(); return false }
         let callback: CGEventTapCallBack = { _, type, event, context in
             // Synchronous borrowing on the main run loop only.
@@ -286,6 +329,11 @@ final class PasteGuard: ObservableObject {
     private func checkHealth() {
         refreshDay()
         refreshSecureInput()
+        if active, selectedApp != nil, let front = NSWorkspace.shared.frontmostApplication,
+           apps.contains(front.bundleIdentifier ?? "") {
+            let denied = !AppAccess.system.allows(front.bundleIdentifier)
+            if denied != permissionMissing { attach() }
+        }
         let endpointLive = endpoint.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap:$0) }
         switch TapRecovery.check(enabled:enabled,suspended:!suspended.isEmpty,authorized:authorized,active:active,
                                  live:live,endpointLive:endpointLive,retry:retry) {
@@ -362,6 +410,7 @@ final class PasteGuard: ObservableObject {
         recovery?.cancel()
         recovery = nil
         notice.hide()
+        permissionMissing = false
         selectedApp = nil
         verified = false
         cancel()
@@ -377,6 +426,12 @@ final class PasteGuard: ObservableObject {
         guard active, let app = NSWorkspace.shared.frontmostApplication,
               apps.contains(app.bundleIdentifier ?? "") else { return }
         selectedApp = app.localizedName ?? app.bundleIdentifier
+        guard AppAccess.system.allows(app.bundleIdentifier) else {
+            permissionMissing = true
+            if let tap = ports.removeValue(forKey:app) { CFMachPortInvalidate(tap) }
+            report("App permission required")
+            return
+        }
         watch.sampled = { [weak self] valid in
             guard let self else { return }
             self.verified = valid && self.ready
@@ -405,7 +460,7 @@ final class PasteGuard: ObservableObject {
 
     private func register(_ app: NSRunningApplication) {
         guard active, !app.isTerminated, app.processIdentifier > 0, apps.contains(app.bundleIdentifier ?? ""),
-              ports[app] == nil else { return }
+              ports[app] == nil, AppAccess.system.allows(app.bundleIdentifier) else { return }
         let callback: CGEventTapCallBack = { _,type,event,context in
             nonisolated(unsafe) let borrowed = event
             let pid = pid_t(Int(bitPattern:context))
@@ -508,7 +563,7 @@ final class PasteGuard: ObservableObject {
                       NSWorkspace.shared.frontmostApplication == app else { return }
                 if watch.app != app || !ready { attach() }
                 else if watch.snapshot == nil && !watch.recovering { watch.changed() }
-                feedback("Unable to verify destination")
+                feedback(permissionMissing ? "App permission required" : "Unable to verify destination")
             }
             return true
         }
@@ -534,7 +589,7 @@ final class PasteGuard: ObservableObject {
     private func verify(_ target: DestinationSnapshot) -> Bool {
         let start = DispatchTime.now().uptimeNanoseconds
         defer { measure("destination",start) }
-        return ready && authorized && watch.confirm(target)
+        return ready && authorized && AppAccess.system.allows(target.bundle) && watch.confirm(target)
     }
 
     private func inspect(_ target: DestinationSnapshot, _ version: Int, _ id: UInt64, _ start: UInt64) async {
@@ -611,7 +666,7 @@ final class PasteGuard: ObservableObject {
         guard let fresh, policy.valid(id,sameProcess:target.current && fresh.pid == target.pid,
                            sameWindow:CFEqual(target.window,fresh.window),
                            sameFocus:CFEqual(target.field,fresh.field) && target.epoch == watch.epoch,
-                           sameClipboard:board.changeCount == stamp.version,trusted:authorized,tapEnabled:ready)
+                           sameClipboard:board.changeCount == stamp.version,trusted:authorized && AppAccess.system.allows(target.bundle),tapEnabled:ready)
         else {
             if board.changeCount != stamp.version { abort("Clipboard changed · paste cancelled"); return }
             watch.changed()
@@ -662,7 +717,7 @@ final class PasteGuard: ObservableObject {
             event.flags = .maskCommand
             event.setIntegerValueField(.eventSourceUserData,value:tag)
         }
-        guard ready, authorized, target.current, board.changeCount == delivery.version,
+        guard ready, authorized, AppAccess.system.allows(target.bundle), target.current, board.changeCount == delivery.version,
               policy.advance(id,.replaying,epoch:watch.epoch)
         else { abort("Paste cancelled"); return }
         permit = (id,tag,target,delivery.version)

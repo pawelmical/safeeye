@@ -152,13 +152,21 @@ covers every site in it. Safari, Chrome, Terminal and iTerm2 are opt-in.
 
 ## Permissions
 
-1. Open the SafeEye menu and choose **Request or retry access** if shown.
-2. Open **System Settings → Privacy & Security → Accessibility**. This permission
-   gives SafeEye broad control of other apps so it can check focus and intercept ⌘V.
-3. Enable **SafeEye**. If it is missing, click **+** and select the copy you
-   opened, for example `/Applications/SafeEye.app`.
-4. Return to the menu and choose **Request or retry access** if still shown.
+1. In **System Settings → Privacy & Security**, open **System & App Protection
+   Override** on macOS 27.3 or later. On earlier versions open **Accessibility**.
+2. Select the running copy of SafeEye. If missing, use **+** and choose the
+   app you launched. On 27.3 or later use **Choose Apps** where available
+   and allow the clients you want checked. SafeEye’s own selection and
+   macOS permissions are separate. Check both in **Settings…**.
+3. Return to SafeEye and choose **Request or retry access** if shown.
    If macOS asks for clipboard access, SafeEye needs it to inspect a paste.
+   A target permission alone does not establish keyboard interception or
+   replay. Check the menu and run the receiver test before relying on it.
+
+macOS 27.3 can display a blue activity indicator for this access. Expand it
+to see which apps are involved. The global keyboard and mouse tap remains
+active while protection is running. SafeEye checks clipboard data only for
+intercepted pastes in selected apps. See [update verification](docs/macOS-compatibility.md).
 
 Click an editable field in a selected app. A **filled eye** means SafeEye
 is ready to check ⌘V. Verify delivery in the field itself.
@@ -225,7 +233,7 @@ Only exact, unmodified values can match a registered fingerprint.
 | `xcodebuild` cannot find Xcode or the SDK | Check [Xcode setup](#set-up-xcode) and run `xcodebuild -showsdks`. |
 | `Select a unique Apple Development team manually in Xcode` | If no identity is available, create one in Xcode. With several identities, open the project, select the SafeEye target and choose your team in **Signing & Capabilities**. Repeat for SafeEyeReceiver if needed. Build with ⌘R. |
 | Outline eye or crossed eye | Select the current app in **Settings…** or turn protection back on. |
-| Shield or cancelled paste | Check the menu for the last action. Verify Accessibility for the running copy, click the editor and wait for the filled eye. Press ⌘V again. Cancelled pastes never resume automatically. |
+| Shield or cancelled paste | Check the menu for the last action. Verify [permissions](#permissions) for the running copy and target, click the editor and wait for the filled eye. Press ⌘V again. Cancelled pastes never resume automatically. |
 | Extra formats prevent inspection | Choose **Continue as Plain Text** if you are comfortable losing formatting. If unavailable, copy a smaller plain text selection. |
 | “Paste requested” but the field is empty | Check the destination and try the local receiver. A replay request does not confirm delivery. |
 
@@ -233,7 +241,7 @@ Only exact, unmodified values can match a registered fingerprint.
 
 1. Turn off **Launch at login**. To remove registered fingerprints, open
    **Protected Secrets…** and choose **Remove** for each entry before quitting.
-2. Choose **Quit SafeEye** and remove SafeEye from the Accessibility list.
+2. Choose **Quit SafeEye** and remove SafeEye from the [applicable permissions list](#permissions).
 3. Move the installed app to the Trash. The source checkout and local builds
    are separate. Preferences and the local Keychain item can remain after removal.
 
