@@ -60,7 +60,31 @@ struct DestinationSnapshot {
 @MainActor
 final class DestinationWatch {
     private var observer: AXObserver?
+    // A pre-click identity can only constrain a shortcut, never authorize one.
+    struct ClickCheck {
+        let previous: DestinationSnapshot
+        let epoch: UInt64
+        let first: Task<DestinationSnapshot?,Never>
+
+        @MainActor func matches(_ fresh: DestinationSnapshot?) -> Bool {
+            guard let fresh, fresh.epoch == epoch else { return false }
+            return previous.app == fresh.app && previous.pid == fresh.pid &&
+                previous.bundle == fresh.bundle && previous.url == fresh.url &&
+                CFEqual(previous.window,fresh.window) && CFEqual(previous.field,fresh.field)
+        }
+    }
+    private(set) var clickCheck: ClickCheck?
+    private(set) var firstSample: Task<DestinationSnapshot?,Never>?
     private var sampling: Task<Void,Never>?
+    var recovering: Bool { firstSample != nil || sampling != nil }
+
+    private func stopSampling() {
+        clickCheck = nil
+        firstSample?.cancel()
+        firstSample = nil
+        sampling?.cancel()
+        sampling = nil
+    }
     private var requestedAccessibility = false
     private var requestedEnhancedUI = false
     private(set) var app: NSRunningApplication?
@@ -70,8 +94,7 @@ final class DestinationWatch {
     var invalidate: () -> Void = {}
 
     func reset() {
-        sampling?.cancel()
-        sampling = nil
+        stopSampling()
         requestedAccessibility = false
         requestedEnhancedUI = false
         epoch &+= 1
@@ -99,18 +122,26 @@ final class DestinationWatch {
         bundle == "com.openai.codex" && focusError == .noValue && !attempted
     }
 
-    private func requestEnhancedUI(_ app: NSRunningApplication, generation: UInt64) {
-        requestedEnhancedUI = true
+    static func retryAccessibilityRead(_ error: AXError) -> Bool {
+        error == .cannotComplete || error == .noValue
+    }
+
+    private func requestAccessibility(_ app: NSRunningApplication, generation: UInt64, enhanced: Bool) {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root,0.08)
-        let key = "AXEnhancedUserInterface" as CFString
+        let key = (enhanced ? "AXEnhancedUserInterface" : "AXManualAccessibility") as CFString
         var value: CFTypeRef?
-        var writable: DarwinBoolean = false
-        guard AXUIElementCopyAttributeValue(root,key,&value) == .success,
-              value as? Bool == false,
-              AXUIElementIsAttributeSettable(root,key,&writable) == .success, writable.boolValue,
-              epoch == generation, app.isActive, !app.isTerminated,
-              NSWorkspace.shared.frontmostApplication == app else { return }
+        var status = AXUIElementCopyAttributeValue(root,key,&value)
+        var writable: DarwinBoolean = true
+        if status == .success, value as? Bool == false, enhanced {
+            status = AXUIElementIsAttributeSettable(root,key,&writable)
+        }
+        // A transient read must not consume the one request for this attachment.
+        guard epoch == generation, app.isActive, !app.isTerminated,
+              NSWorkspace.shared.frontmostApplication == app,
+              !Self.retryAccessibilityRead(status) else { return }
+        if enhanced { requestedEnhancedUI = true } else { requestedAccessibility = true }
+        guard status == .success, value as? Bool == false, writable.boolValue else { return }
         // Some builds return notImplemented even when the tree becomes available.
         // Only a subsequent normal sample can establish the destination.
         _ = AXUIElementSetAttributeValue(root,key,kCFBooleanTrue)
@@ -127,49 +158,56 @@ final class DestinationWatch {
             guard self.epoch == generation else { return nil }
             if Self.needsEnhancedUI(bundle:app.bundleIdentifier,focusError:focusError,
                                     attempted:self.requestedEnhancedUI) {
-                self.requestEnhancedUI(app,generation:generation)
-                return nil
-            }
-            // Electron can defer its web accessibility tree until an assistive
-            // client requests it. No focus, selection or value is set here.
-            if !self.requestedAccessibility, self.epoch == generation,
-               NSWorkspace.shared.frontmostApplication == app {
-                self.requestedAccessibility = true
-                let root = AXUIElementCreateApplication(app.processIdentifier)
-                AXUIElementSetMessagingTimeout(root,0.08)
-                let key = "AXManualAccessibility" as CFString
-                var value: CFTypeRef?
-                if AXUIElementCopyAttributeValue(root,key,&value) == .success,
-                   value as? Bool == false, self.epoch == generation, app.isActive,
-                   !app.isTerminated {
-                    _ = AXUIElementSetAttributeValue(root,key,kCFBooleanTrue)
-                }
+                self.requestAccessibility(app,generation:generation,enhanced:true)
+            } else if !self.requestedAccessibility, NSWorkspace.shared.frontmostApplication == app {
+                self.requestAccessibility(app,generation:generation,enhanced:false)
             }
             return nil
         }
     }
 
     func refresh(afterClick: Bool = false, _ sample: @escaping @MainActor (UInt64) -> DestinationSnapshot?) {
-        sampling?.cancel()
+        let previous = snapshot
+        stopSampling()
         epoch &+= 1
+        let generation = epoch
         snapshot = nil
         sampled(false)
         invalidate()
-        let generation = epoch
-        // AX notifications can arrive before the new editor becomes queryable.
-        // Recovery only prepares a future shortcut. Never resume a cancelled paste.
-        sampling = Task { @MainActor [weak self] in
-            for delay in [afterClick ? 35 : 0, 60, 180, 400, 900, 2000] {
-                if delay > 0 {
-                    do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
-                }
-                guard let self, !Task.isCancelled, generation == self.epoch else { return }
-                guard let fresh = sample(generation) else { continue }
-                guard !Task.isCancelled, generation == self.epoch, fresh.epoch == generation else { return }
+        guard generation == epoch else { return }
+        // Only this first post-click sample may serve a shortcut already in flight.
+        // Subsequent recovery prepares future shortcuts only.
+        let first = Task { @MainActor [weak self] () -> DestinationSnapshot? in
+            if afterClick {
+                do { try await Task.sleep(for:.milliseconds(35)) } catch { return nil }
+            }
+            guard let self, !Task.isCancelled, generation == self.epoch else { return nil }
+            let fresh = sample(generation)
+            guard !Task.isCancelled, generation == self.epoch else { return nil }
+            self.clickCheck = nil
+            self.firstSample = nil
+            if let fresh, fresh.epoch == generation {
                 self.snapshot = fresh
                 self.sampled(true)
-                return
+                return fresh
             }
+            self.sampling = Task { @MainActor [weak self] in
+                defer { if self?.epoch == generation { self?.sampling = nil } }
+                for delay in [60,180,400,900,2000] {
+                    do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
+                    guard let self, !Task.isCancelled, generation == self.epoch else { return }
+                    guard let fresh = sample(generation) else { continue }
+                    guard !Task.isCancelled, generation == self.epoch, fresh.epoch == generation else { return }
+                    self.snapshot = fresh
+                    self.sampled(true)
+                    return
+                }
+            }
+            return nil
+        }
+        firstSample = first
+        if afterClick, let previous {
+            clickCheck = ClickCheck(previous:previous,epoch:generation,first:first)
         }
     }
 

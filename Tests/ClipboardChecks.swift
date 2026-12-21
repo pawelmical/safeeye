@@ -40,6 +40,17 @@ struct ClipboardChecks {
         let fallback = await alternative.inspect(vault:v,ai:false)
         precondition(fallback?.automaticDelivery(stripFormatting:false) == .ask)
         precondition(fallback?.automaticDelivery(stripFormatting:true) == .plain(alternative.stamp))
+        let file = Data("file:///synthetic.txt".utf8)
+        for extra in ["public.html","public.rtf","com.apple.webarchive"] {
+            let item = ["public.utf8-plain-text":file,"public.url":file,extra:Data("<unknown/>".utf8)]
+            let snap = ClipboardSnapshot(version:1,items:[item])
+            let decision = await snap.inspect(vault:v,ai:false)
+            guard decision?.automaticDelivery(stripFormatting:true) == .ask,
+                  decision?.plainCopy == snap.stamp else {
+                print("FAIL unverifiable URL with",extra); exit(1)
+            }
+        }
+        print("PASS unverifiable URL always requires a decision")
         let ordinary = await base.inspect(vault:v,ai:false)
         precondition(ordinary?.automaticDelivery(stripFormatting:true) == .original)
         for entry in [
@@ -284,6 +295,18 @@ struct ClipboardChecks {
             throw NativeFailure(reason:"accepted a stale generation")
         } catch ClipboardSnapshot.Failure.changed { }
         print("PASS private NSPasteboard HTML + plain legacy allow, new block, change cancelled")
+
+        let urlItem = NSPasteboardItem()
+        let file = Data("file:///synthetic.txt".utf8)
+        try require(urlItem.setData(file,forType:.string) && urlItem.setData(file,forType:.URL) &&
+                    urlItem.setData(Data("<unknown/>".utf8),forType:.html) && pb.writeObjects([urlItem]),
+                    "invalid URL fixture setup")
+        let withURL = try ClipboardSnapshot.capture(pb,version:pb.changeCount)
+        let urlDecision = await withURL.inspect(vault:vault,ai:false)
+        try require(urlDecision?.automaticDelivery(stripFormatting:true) == .ask &&
+                    pb.changeCount == withURL.stamp.version, "unexpected fallback for unverifiable URL")
+        pb.clearContents()
+        print("PASS private NSPasteboard unverifiable URL with unsupported HTML")
 
         let picture = NSImage(size:NSSize(width:2,height:2))
         picture.lockFocus(); NSColor.systemRed.setFill(); NSRect(x:0,y:0,width:2,height:2).fill(); picture.unlockFocus()

@@ -287,10 +287,12 @@ struct SimpleHTML {
             } else if ["word","keyword","operator","punctuation","comment","string","number","identifier"]
                 .contains(where: { tag == "span data-token=\"\($0)\"" }) {
                 stack.append("span")
-            } else if tag.hasPrefix("a href=\""), tag.hasSuffix("\""), tag.utf8.count > 9,
+            } else if tag.hasPrefix("a href="), tag.utf8.count > 9,
+                      let quote = tag.utf8.dropFirst(7).first, quote == 34 || quote == 39,
+                      tag.utf8.last == quote,
                       anchorStart == nil, result.links.count < 64 {
                 let attr = Array(tag.utf8.dropFirst(8).dropLast())
-                guard !attr.contains(34), !attr.contains(60), let href = unescape(attr[...]) else { return nil }
+                guard !attr.contains(quote), !attr.contains(60), let href = unescape(attr[...]) else { return nil }
                 flushBreak()
                 anchorStart = result.text.utf8.count
                 result.links.append(href)

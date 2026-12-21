@@ -500,22 +500,34 @@ final class PasteGuard: ObservableObject {
             expiry?.cancel()
             return false
         }
-        guard ready, let before = watch.snapshot, before.app == app, before.current else {
+        let click = watch.clickCheck
+        guard ready, let before = watch.snapshot ?? click?.previous, before.app == app, before.current else {
             let generation = watch.epoch
             Task {
                 guard active, enabled, watch.epoch == generation, policy.pending == nil,
                       NSWorkspace.shared.frontmostApplication == app else { return }
                 if watch.app != app || !ready { attach() }
-                else if watch.snapshot == nil { watch.changed() }
+                else if watch.snapshot == nil && !watch.recovering { watch.changed() }
                 feedback("Unable to verify destination")
             }
             return true
         }
         guard let id = policy.begin(repeated:event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-                                    epoch:before.epoch) else { return true }
+                                    epoch:click?.epoch ?? before.epoch) else { return true }
         let version = NSPasteboard.general.changeCount
         expire(id)
-        work = Task { await inspect(before,version,id,start) }
+        work = Task {
+            if let click {
+                let fresh = await click.first.value
+                guard !Task.isCancelled, policy.pending == id else { return }
+                guard let fresh, click.matches(fresh), watch.epoch == click.epoch else {
+                    abort("Unable to verify destination"); return
+                }
+                await inspect(fresh,version,id,start)
+            } else {
+                await inspect(before,version,id,start)
+            }
+        }
         return true
     }
 

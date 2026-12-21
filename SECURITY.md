@@ -139,6 +139,11 @@ Only AXTextField and AXTextArea with a matching AXWindow are accepted.
 Applications with partial AX support may be unusable with protection enabled.
 Notifications invalidate the generation even after a return to the same field.
 An observed left click outside the warning also invalidates the cached field.
+If a new shortcut arrives during the 35 ms post-click refresh, the previous
+identity can constrain it only. The first new sample must confirm the same
+process, window and field within the click generation. A missing first
+sample or a changed destination cancels this shortcut. Later retries never
+resume it. Clipboard generation is captured at the shortcut, before waiting.
 Sampling runs outside the tap. A failed sample has up to five delayed retries
 (60, 180, 400, 900 and 2000 ms between attempts). New generations cancel old
 retries. Failed verification discards the old destination. A recovered field

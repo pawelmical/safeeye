@@ -206,6 +206,29 @@ struct EverydayChecks {
         await check("query-flag",0,[plain:base+"?token=true"],.review)
         await check("nested-secret",0,[plain:"{ apiKey: config.apiKey, password: \"Synthetic987\" }"],.block)
         await check("quoted-prose",0,[plain:"password: \"use a password manager.\""],.block)
+        // A small repeatable chat workload. This checks decisions, not client edits.
+        let messages: [[String:String]] = [
+            [plain:phrase], [plain:"Cześć 👋"], [plain:"Zażółć gęślą jaźń."],
+            [plain:"let password = try values.decode(String.self, forKey: .password)"],
+            [plain:"const token = process.env.API_TOKEN"], [plain:"def square(x): return x * x"],
+            [plain:"## Plan\n- pierwsze\n- drugie"], [plain:"```swift\nlet count = 42\n```"],
+            [plain:"[Docs]("+base+")"], [plain:base,url:base],
+            [plain:base+"?page=2&sort=date"], [plain:"1. Start\n2. Stop"],
+            [plain:"Start\nStop",html:"<ol><li>Start</li><li>Stop</li></ol>"],
+            [plain:"One\nTwo",html:"<ul><li>One</li><li>Two</li></ul>"],
+            [plain:"hello",html:"<strong>hello</strong>"],
+            [plain:"count = 1",html:"<pre><code>count = 1</code></pre>"],
+            [plain:phrase,html:styled], [plain:base,html:"<a href='"+base+"'>"+base+"</a>"],
+            [plain:"Hello","public.rtf":#"{\rtf1\ansi Hello}"#],
+            [plain:"World","public.rtf":#"{\rtf1\ansi\b World}"#]
+        ]
+        for (i,message) in messages.enumerated() {
+            await check("chat",i,message,.allow)
+        }
+        await check("single-quote-target",0,[plain:"docs",html:"<a href='https://example.invalid/'>docs</a>"],.review)
+        await check("single-quote-secret",0,[plain:"docs",html:"<a href='\(base)?\(token)'>docs</a>"],.block)
+        await check("single-quote-extra",0,[plain:base,html:"<a href='\(base)' title='docs'>\(base)</a>"],.review,copy:true)
+        await check("mismatched-quote",0,[plain:base,html:"<a href='\(base)\">\(base)</a>"],.review,copy:true)
         var registered = v
         try registered.add("data-token")
         let markup = ClipboardSnapshot(version:1,items:[[plain:Data("safe".utf8),
