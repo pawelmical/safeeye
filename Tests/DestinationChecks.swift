@@ -10,6 +10,16 @@ struct DestinationChecks {
         precondition(DestinationSnapshot.accepts(role:kAXTextFieldRole,sameWindow:true))
         precondition(DestinationSnapshot.accepts(role:kAXTextAreaRole,sameWindow:true))
         print("PASS AX container refusal, wrong window, text field and text area")
+        let chat = "com.openai.codex"
+        precondition(DestinationWatch.needsEnhancedUI(bundle:chat,focusError:.noValue,attempted:false))
+        precondition(!DestinationWatch.needsEnhancedUI(bundle:chat,focusError:.noValue,attempted:true))
+        for error: AXError? in [nil,.cannotComplete,.apiDisabled,.attributeUnsupported,.invalidUIElement] {
+            precondition(!DestinationWatch.needsEnhancedUI(bundle:chat,focusError:error,attempted:false))
+        }
+        for bundle in ["com.openai.chat", "com.anthropic.claudefordesktop", nil] {
+            precondition(!DestinationWatch.needsEnhancedUI(bundle:bundle,focusError:.noValue,attempted:false))
+        }
+        print("PASS enhanced UI request limited to missing ChatGPT focus once per attachment")
         let watch = DestinationWatch()
         var calls = 0
         var invalidations = 0

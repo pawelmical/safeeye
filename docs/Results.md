@@ -1,3 +1,26 @@
+# ChatGPT focus recovery · 21 December 2026
+
+On ChatGPT 26.1215.41732 (`com.openai.codex`), a signed diagnostic using
+the production destination watcher attached successfully. The focused
+window was available but the focused element returned AXError.noValue.
+The manual accessibility attribute was unsupported. With enhanced UI off,
+the original watcher had no cached field in 12 checks spaced 400 ms apart.
+
+The enhanced UI setter returned -25208 even though the next read showed
+the flag enabled. Restoring it to false reproduced the missing field.
+In two recovery runs starting with the flag off, the updated watcher
+first showed a cached field at the 2.4 s check and confirmed the same
+window and field at 4.8 s. These were running-process focus checks only.
+Physical paste delivery and secret suppression in ChatGPT remain unverified.
+
+Stage A passed, including 501 scanner scenarios and 345 everyday cases.
+Both targets built and passed strict signature checks in Debug and Release.
+In the separate AppKit receiver a synthetic credential arrived without
+protection. With the receiver-only Debug guard, the warning was held and
+Cancel was selected via AXPress, with no edit for 22 seconds. The mixed
+series confirmed 100/100 ordinary edits and zero unexpected or duplicate
+edits (directed shortcuts, median 47.38 ms and p95 49.47 ms to acknowledgment).
+
 # Formatting and plain text fallback · 18 December 2026
 
 On 69e1812 all five new matching color examples required review. The
