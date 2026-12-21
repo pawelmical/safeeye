@@ -358,6 +358,7 @@ struct ClipboardSnapshot: Sendable {
         // A known difference between representations. Extracting the checked plain
         // text stays possible, but never automatically.
         var conflict = false
+        var invalidLink = false
         func record(_ finding: Finding, _ source: Source) {
             if source == .plain {
                 plainChecked = true
@@ -428,6 +429,7 @@ struct ClipboardSnapshot: Sendable {
             // Only a URL representation can be unverifiable. The plain text,
             // scanned on its own, may still be extracted.
             if links.invalid {
+                invalidLink = true
                 issue = "Unverified link"
                 original = false
             }
@@ -459,7 +461,7 @@ struct ClipboardSnapshot: Sendable {
         if let issue {
             // Only a clean, single UTF-8 alternative can bypass a formatting prompt.
             // Initial capture issues, conflicts and scanner findings never qualify.
-            let clean = unsupportedFormatting && problem == nil && !conflict && canExtract && plainChecked && !plainNeedsDecision
+            let clean = unsupportedFormatting && problem == nil && !invalidLink && !conflict && canExtract && plainChecked && !plainNeedsDecision
             return Assessment(finding:Finding(verdict:.review,category:issue,method:"Clipboard inspection"),
                               source:.formats,original:original,plainCopy:!original && canExtract ? stamp : nil,
                               formattingOnly:clean)

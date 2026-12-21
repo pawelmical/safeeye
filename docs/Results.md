@@ -1,3 +1,28 @@
+# Everyday paste recovery · 21 December 2026
+
+Stage A passed with 501 scanner scenarios, 369 everyday cases and 36
+transaction scenarios. A matching single-quoted HTML link previously
+required review. An unverifiable URL with unsupported HTML previously
+qualified for automatic plain replacement. The new cases check both
+decisions, including a private native pasteboard for the URL. The
+destination suite passed 20 consecutive runs with injected focus changes.
+Both targets built and passed strict signature verification in Debug and Release.
+
+The local Debug receiver confirmed 100/100 mixed edits, then a synthetic
+credential was held and Cancel pressed via AXPress with no edit for 22 s,
+then another 100/100 mixed edits. No unexpected or duplicate edits.
+Median/p95 acknowledgment times were 31.40/38.16 and 31.54/43.08 ms.
+An earlier unprotected control timed out and its repeat delivered.
+Earlier interrupted runs lost focus or clipboard stability, or never armed.
+These results describe uninterrupted directed shortcuts only.
+
+A signed probe using DestinationWatch verified the field before and after
+a simulated click refresh twice each in ChatGPT and Claude. One initial
+attempt lost activation. Empty composers could not be confirmed, so no
+chat text was entered. The 20 ordinary chat fixtures passed in memory.
+Physical rapid clicks, 20 edits per client and live cross-field rejection
+remain unverified.
+
 # ChatGPT focus recovery · 21 December 2026
 
 On ChatGPT 26.1215.41732 (`com.openai.codex`), a signed diagnostic using

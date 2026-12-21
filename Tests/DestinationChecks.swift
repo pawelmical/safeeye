@@ -20,6 +20,10 @@ struct DestinationChecks {
             precondition(!DestinationWatch.needsEnhancedUI(bundle:bundle,focusError:.noValue,attempted:false))
         }
         print("PASS enhanced UI request limited to missing ChatGPT focus once per attachment")
+        precondition(DestinationWatch.retryAccessibilityRead(.cannotComplete))
+        precondition(DestinationWatch.retryAccessibilityRead(.noValue))
+        precondition(!DestinationWatch.retryAccessibilityRead(.attributeUnsupported))
+        precondition(!DestinationWatch.retryAccessibilityRead(.apiDisabled))
         let watch = DestinationWatch()
         var calls = 0
         var invalidations = 0
@@ -55,6 +59,39 @@ struct DestinationChecks {
         precondition(staleCalls == 1 && watch.snapshot?.epoch == next && calls == 3)
         print("PASS focus change cancels old retry and successful sample stops recovery")
 
+        let clicks = DestinationWatch()
+        let clickSample: @MainActor (UInt64) -> DestinationSnapshot? = { generation in
+            DestinationSnapshot(app:app,pid:app.processIdentifier,bundle:"fixture",
+                url:URL(fileURLWithPath:"/"),window:stub,field:stub,epoch:generation)
+        }
+        clicks.refresh(clickSample)
+        _ = await clicks.firstSample?.value
+        clicks.refresh(afterClick:true,clickSample)
+        guard let click = clicks.clickCheck, clicks.snapshot == nil else {
+            print("FAIL quick paste has no same-field check"); exit(1)
+        }
+        _ = await click.first.value
+        precondition(click.matches(clicks.snapshot))
+        clicks.refresh(afterClick:true) { generation in
+            DestinationSnapshot(app:app,pid:app.processIdentifier,bundle:"fixture",
+                url:URL(fileURLWithPath:"/"),window:stub,field:AXUIElementCreateSystemWide(),epoch:generation)
+        }
+        let moved = clicks.clickCheck!
+        _ = await moved.first.value
+        precondition(!moved.matches(clicks.snapshot))
+        clicks.refresh(afterClick:true) { _ in nil }
+        let missing = clicks.clickCheck!
+        _ = await missing.first.value
+        precondition(!missing.matches(clicks.snapshot) && clicks.clickCheck == nil)
+        clicks.refresh(clickSample)
+        _ = await clicks.firstSample?.value
+        precondition(!click.matches(clicks.snapshot))
+        clicks.refresh(afterClick:true,clickSample)
+        let interrupted = clicks.clickCheck!
+        clicks.reset()
+        _ = await interrupted.first.value
+        precondition(clicks.clickCheck == nil && !interrupted.matches(clicks.snapshot))
+        print("PASS quick click requires same field, generation and successful first read")
         let old = watch.snapshot!
         // A missing AX field must discard the cached destination even if no
         // FocusedUIElementChanged notification was received.
